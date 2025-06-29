@@ -1,7 +1,7 @@
-import { McpServer }              from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport }   from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z }                      from "zod";
-import { callOmniFocus }          from "./bridge.js";
+import { McpServer }            from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z }                    from "zod";
+import { callOmniFocus }        from "./bridge.js";
 
 const server = new McpServer({
   name:    "omnifocus",
@@ -72,6 +72,22 @@ server.tool(
   async (_args, _extra) => {
     const list = await callOmniFocus({ command: "listTags" });
     return asJsonText(list);
+  }
+);
+
+//
+// ─── LIST TASKS BY PROJECT ──────────────────────────────────────────────────────
+//
+server.tool(
+  "listTasksByProject",
+  "Return all tasks inside a specific OmniFocus project (including nested tasks)",
+  { projectId: z.string().describe("The project’s UUID") },
+  async ({ projectId }, _extra) => {
+    const tasks = await callOmniFocus({
+      command: "listTasksByProject",
+      args:    { projectId },
+    });
+    return asJsonText(tasks);
   }
 );
 

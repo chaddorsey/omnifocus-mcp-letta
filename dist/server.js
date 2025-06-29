@@ -52,6 +52,16 @@ server.tool("listTags", "Return all your OmniFocus tags",
     return asJsonText(list);
 });
 //
+// ─── LIST TASKS BY PROJECT ──────────────────────────────────────────────────────
+//
+server.tool("listTasksByProject", "Return all tasks inside a specific OmniFocus project (including nested tasks)", { projectId: z.string().describe("The project’s UUID") }, async ({ projectId }, _extra) => {
+    const tasks = await callOmniFocus({
+        command: "listTasksByProject",
+        args: { projectId },
+    });
+    return asJsonText(tasks);
+});
+//
 // ─── BOOTSTRAP & START ──────────────────────────────────────────────────────────
 //
 async function main() {

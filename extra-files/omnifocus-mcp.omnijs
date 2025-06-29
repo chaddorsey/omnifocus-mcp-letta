@@ -7,70 +7,90 @@
   "description": "MCP bridge library for OmniFocus"
 }*/
 (() => {
-  // version must be passed as a Version object
   var lib = new PlugIn.Library(new Version("0.1.0"));
 
-  // helper: turn a Task into a plain JSON-able object
+  // Extract the raw UUID from an ObjectIdentifier string "[object …: Task abc123]"
+  function bareId(objId) {
+    const s = String(objId);
+    const m = s.match(/ ([^ ]+)\]$/);
+    return m ? m[1] : s;
+  }
+
+  // Turn a Task into a serializable plain object
   function serializeTask(t) {
     return {
-      id:         String(t.id),
-      name:       t.name,
-      note:       t.note,
-      flagged:    t.flagged,
-      deferDate:  t.deferDate ? t.deferDate.toISOString() : null,
-      dueDate:    t.dueDate   ? t.dueDate.toISOString()   : null,
-      duration:   t.estimatedMinutesRemaining,
-      projectId:  t.project ? String(t.project.id) : null,
-      folderId:   (t.project && t.project.folder) ? String(t.project.folder.id) : null,
-      contexts:   t.tags.map(x => String(x.id)),
-      completed:  t.completed
+      id:        bareId(t.id),
+      name:      t.name,
+      note:      t.note,
+      flagged:   t.flagged,
+      deferDate: t.deferDate ? t.deferDate.toISOString() : null,
+      dueDate:   t.dueDate   ? t.dueDate.toISOString()   : null,
+      duration:  t.estimatedMinutesRemaining,
+      projectId: t.project ? bareId(t.project.id) : null,
+      folderId:  (t.project && t.project.folder)
+                ? bareId(t.project.folder.id)
+                : null,
+      contexts:  t.tags.map(x => bareId(x.id)),
+      completed: t.completed
     };
   }
 
-  // ─── listRemaining → all incomplete tasks ────────────────────────────────────
+  // ─── listRemaining → all incomplete tasks ───────────────────────────────
   lib.listRemaining = function() {
     return flattenedTasks
       .filter(t => !t.completed)
       .map(serializeTask);
   };
 
-  // ─── getTask → find by ID ─────────────────────────────────────────────────────
+  // ─── getTask → get one by id ───────────────────────────────────────────
   lib.getTask = function(params) {
-    let task = flattenedTasks.find(t => String(t.id) === params.taskId);
+    const task = flattenedTasks.find(
+      t => bareId(t.id) === params.taskId
+    );
     return task ? serializeTask(task) : null;
   };
 
-  // ─── listProjects → all projects ──────────────────────────────────────────────
+  // ─── listProjects → all projects ────────────────────────────────────────
   lib.listProjects = function() {
     return flattenedProjects.map(p => ({
-      id:   String(p.id),
+      id:   bareId(p.id),
       name: p.name
     }));
   };
 
-  // ─── listTags → all tags ──────────────────────────────────────────────────────
+  // ─── listTags → all tags ────────────────────────────────────────────────
   lib.listTags = function() {
     return flattenedTags.map(t => ({
-      id:   String(t.id),
+      id:   bareId(t.id),
       name: t.name
     }));
   };
 
-  // ─── MCP bridge entrypoint ────────────────────────────────────────────────────
-  // Called via AppleScript: lib.request(jsonString)
+  // ─── listTasksByProject → all tasks inside a project ──────────────────
+  lib.listTasksByProject = function(params) {
+    // locate the Project object by its bare UUID
+    const proj = flattenedProjects.find(
+      p => bareId(p.id) === params.projectId
+    );
+    if (!proj) {
+      throw new Error("Unknown project ID: " + params.projectId);
+    }
+    // use the project’s own flattenedTasks (includes nested items)
+    return proj.flattenedTasks.map(serializeTask);
+  };
+
+  // ─── Bridge entrypoint (called via AppleScript) ────────────────────────
   lib.request = function(raw) {
     let msg;
-    try {
-      msg = JSON.parse(raw);
-    } catch (e) {
-      throw new Error("Invalid JSON to lib.request(): " + e);
-    }
-    let fn     = msg.method;
-    let params = msg.params || {};
+    try { msg = JSON.parse(raw); }
+    catch (e) { throw new Error("Invalid JSON: " + e); }
+
+    const fn     = msg.method;
+    const params = msg.params || {};
     if (typeof lib[fn] !== "function") {
       throw new Error("Unknown method '" + fn + "'");
     }
-    let result = lib[fn](params);
+    const result = lib[fn](params);
     return JSON.stringify({ result });
   };
 
