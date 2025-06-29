@@ -62,36 +62,38 @@ server.tool("listTasksByProject", "Return all tasks inside a specific OmniFocus 
     return asJsonText(tasks);
 });
 //
-// ─── MARK A TASK COMPLETE ───────────────────────────────────────────────────────
+// ─── MARK COMPLETE / INCOMPLETE ────────────────────────────────────────────────
 //
-server.tool("markComplete", "Mark a task complete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
-    const result = await callOmniFocus({
-        command: "markComplete",
-        args: { taskId },
-    });
+server.tool("markComplete", "Mark a task as complete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
+    const result = await callOmniFocus({ command: "markComplete", args: { taskId } });
+    return asJsonText(result);
+});
+server.tool("markIncomplete", "Mark a task as incomplete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
+    const result = await callOmniFocus({ command: "markIncomplete", args: { taskId } });
     return asJsonText(result);
 });
 //
-// ─── MARK A TASK INCOMPLETE ─────────────────────────────────────────────────────
+// ─── UPDATE TITLE / NOTE / DEFER DATE ──────────────────────────────────────────
 //
-server.tool("markIncomplete", "Mark a task incomplete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
-    const result = await callOmniFocus({
-        command: "markIncomplete",
-        args: { taskId },
-    });
-    return asJsonText(result);
-});
-//
-// ─── SET OR CLEAR A TASK’S DUE DATE ──────────────────────────────────────────────
-//
-server.tool("setDueDate", "Set (or clear) a task’s due date", {
+server.tool("setTitle", "Update a task’s title", {
     taskId: z.string().describe("The task’s UUID"),
-    dueDate: z.string().nullable().describe("ISO date string or null"),
-}, async ({ taskId, dueDate }, _extra) => {
-    const result = await callOmniFocus({
-        command: "setDueDate",
-        args: { taskId, dueDate },
-    });
+    name: z.string().describe("New title for the task"),
+}, async ({ taskId, name }, _extra) => {
+    const result = await callOmniFocus({ command: "setTitle", args: { taskId, name } });
+    return asJsonText(result);
+});
+server.tool("setNote", "Update a task’s note", {
+    taskId: z.string().describe("The task’s UUID"),
+    note: z.string().describe("New note content for the task"),
+}, async ({ taskId, note }, _extra) => {
+    const result = await callOmniFocus({ command: "setNote", args: { taskId, note } });
+    return asJsonText(result);
+});
+server.tool("setDeferDate", "Update a task’s defer date (ISO string or null)", {
+    taskId: z.string().describe("The task’s UUID"),
+    deferDate: z.string().nullable().describe("New defer date in ISO format, or null"),
+}, async ({ taskId, deferDate }, _extra) => {
+    const result = await callOmniFocus({ command: "setDeferDate", args: { taskId, deferDate } });
     return asJsonText(result);
 });
 //

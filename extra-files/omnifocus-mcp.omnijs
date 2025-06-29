@@ -71,35 +71,43 @@
     const proj = flattenedProjects.find(
       p => bareId(p.id) === params.projectId
     );
-    if (!proj) throw new Error("Unknown project ID: " + params.projectId);
+    if (!proj) {
+      throw new Error("Unknown project ID: " + params.projectId);
+    }
     return proj.flattenedTasks.map(serializeTask);
   };
 
-  // ─── markComplete → complete a task ────────────────────────────────────
+  // ─── markComplete / markIncomplete ─────────────────────────────────────
   lib.markComplete = function(params) {
     const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
     if (!task) throw new Error("Unknown task ID: " + params.taskId);
     task.markComplete();
-    return { id: bareId(task.id), completed: true };
+    return serializeTask(task);
   };
-
-  // ─── markIncomplete → reopen a task ────────────────────────────────────
   lib.markIncomplete = function(params) {
     const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
     if (!task) throw new Error("Unknown task ID: " + params.taskId);
     task.markIncomplete();
-    return { id: bareId(task.id), completed: false };
+    return serializeTask(task);
   };
 
-  // ─── setDueDate → set or clear a task’s due date ───────────────────────
-  lib.setDueDate = function(params) {
+  // ─── setTitle / setNote / setDeferDate ──────────────────────────────────
+  lib.setTitle = function(params) {
     const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
     if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    if (params.dueDate === null) {
-      task.dueDate = null;
-    } else {
-      task.dueDate = new Date(params.dueDate);
-    }
+    task.name = params.name;
+    return serializeTask(task);
+  };
+  lib.setNote = function(params) {
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) throw new Error("Unknown task ID: " + params.taskId);
+    task.note = params.note;
+    return serializeTask(task);
+  };
+  lib.setDeferDate = function(params) {
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) throw new Error("Unknown task ID: " + params.taskId);
+    task.deferDate = params.deferDate ? new Date(params.deferDate) : null;
     return serializeTask(task);
   };
 
