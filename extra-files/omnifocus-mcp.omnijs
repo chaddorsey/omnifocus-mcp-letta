@@ -71,70 +71,36 @@
     const proj = flattenedProjects.find(
       p => bareId(p.id) === params.projectId
     );
-    if (!proj) {
-      throw new Error("Unknown project ID: " + params.projectId);
-    }
+    if (!proj) throw new Error("Unknown project ID: " + params.projectId);
     return proj.flattenedTasks.map(serializeTask);
   };
 
-  // ─── createTask → make a new task ──────────────────────────────────────
-  lib.createTask = function(params) {
-    // find project (if provided) and tags
-    let proj = null;
-    if (params.projectId) {
-      proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
-      if (!proj) throw new Error("Unknown project ID: " + params.projectId);
-    }
-    const tagObjs = (params.tagIds || []).map(id => {
-      const tag = flattenedTags.find(t => bareId(t.id) === id);
-      if (!tag) throw new Error("Unknown tag ID: " + id);
-      return tag;
-    });
-    // instantiate and set fields
-    const t = new Task();
-    t.name = params.name;
-    if (proj)       t.project    = proj;
-    if (params.note !== undefined)      t.note     = params.note;
-    if (params.flagged !== undefined)   t.flagged  = params.flagged;
-    if (params.deferDate) t.deferDate = new Date(params.deferDate);
-    if (params.dueDate)   t.dueDate   = new Date(params.dueDate);
-    tagObjs.forEach(tag => t.addTag(tag));
-    return serializeTask(t);
+  // ─── markComplete → complete a task ────────────────────────────────────
+  lib.markComplete = function(params) {
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) throw new Error("Unknown task ID: " + params.taskId);
+    task.markComplete();
+    return { id: bareId(task.id), completed: true };
   };
 
-  // ─── updateTask → modify an existing task ──────────────────────────────
-  lib.updateTask = function(params) {
-    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
-    if (!t) throw new Error("Unknown task ID: " + params.taskId);
-    if (params.name !== undefined)      t.name      = params.name;
-    if (params.note !== undefined)      t.note      = params.note;
-    if (params.flagged !== undefined)   t.flagged   = params.flagged;
-    if (params.completed !== undefined) t.completed = params.completed;
-    if (params.deferDate)               t.deferDate = new Date(params.deferDate);
-    if (params.dueDate)                 t.dueDate   = new Date(params.dueDate);
-    if (params.projectId) {
-      const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
-      if (!proj) throw new Error("Unknown project ID: " + params.projectId);
-      t.project = proj;
-    }
-    if (params.tagIds) {
-      // replace all tags
-      t.tags.forEach(tag => t.removeTag(tag));
-      params.tagIds.forEach(id => {
-        const tag = flattenedTags.find(x => bareId(x.id) === id);
-        if (!tag) throw new Error("Unknown tag ID: " + id);
-        t.addTag(tag);
-      });
-    }
-    return serializeTask(t);
+  // ─── markIncomplete → reopen a task ────────────────────────────────────
+  lib.markIncomplete = function(params) {
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) throw new Error("Unknown task ID: " + params.taskId);
+    task.markIncomplete();
+    return { id: bareId(task.id), completed: false };
   };
 
-  // ─── completeTask → mark done ───────────────────────────────────────────
-  lib.completeTask = function(params) {
-    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
-    if (!t) throw new Error("Unknown task ID: " + params.taskId);
-    t.markComplete();
-    return { success: true };
+  // ─── setDueDate → set or clear a task’s due date ───────────────────────
+  lib.setDueDate = function(params) {
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) throw new Error("Unknown task ID: " + params.taskId);
+    if (params.dueDate === null) {
+      task.dueDate = null;
+    } else {
+      task.dueDate = new Date(params.dueDate);
+    }
+    return serializeTask(task);
   };
 
   // ─── Bridge entrypoint (called via AppleScript) ────────────────────────
