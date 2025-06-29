@@ -110,24 +110,6 @@
     return { success: true };
   };
 
-/*
-  // ■■■ Newly bumped-and-loaded methods:
-  lib.setDueDate = params => {
-    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
-    if (!t) throw new Error("Unknown task ID: " + params.taskId);
-    t.dueDate   = params.dueDate   ? new Date(params.dueDate)   : null;
-    return { success: true };
-  };
-
-  lib.setDeferDate = params => {
-    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
-    if (!t) throw new Error("Unknown task ID: " + params.taskId);
-    t.deferDate = params.deferDate ? new Date(params.deferDate) : null;
-    return { success: true };
-  };
-
-*/
-
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }

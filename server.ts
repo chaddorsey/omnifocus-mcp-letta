@@ -117,42 +117,6 @@ server.tool(
   }
 );
 
-/*
-// ←— **NEW** MCP tools for setting/clearing dates
-
-server.tool(
-  "setDueDate",
-  "Set or clear a task’s due date",
-  {
-    taskId:  z.string().describe("The task’s UUID"),
-    dueDate: z.string().nullable().describe("ISO due date to set, or null to clear")
-  },
-  async ({ taskId, dueDate }) => {
-    const result = await callOmniFocus({
-      command: "setDueDate",
-      args:    { taskId, dueDate }
-    });
-    return asJsonText(result);
-  }
-);
-
-server.tool(
-  "setDeferDate",
-  "Set or clear a task’s defer date",
-  {
-    taskId:    z.string().describe("The task’s UUID"),
-    deferDate: z.string().nullable().describe("ISO defer date to set, or null to clear")
-  },
-  async ({ taskId, deferDate }) => {
-    const result = await callOmniFocus({
-      command: "setDeferDate",
-      args:    { taskId, deferDate }
-    });
-    return asJsonText(result);
-  }
-);
-*/
-
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
