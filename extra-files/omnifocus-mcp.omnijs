@@ -1,0 +1,70 @@
+/*{
+  "type":        "library",
+  "targets":     ["omnifocus"],
+  "identifier":  "omnifocus-mcp",
+  "author":      "Chad Dorsey",
+  "version":     "0.1.0",
+  "description": "MCP bridge library for OmniFocus"
+}*/
+(() => {
+  var lib = new PlugIn.Library(new Version("0.1.0"));
+
+  // Helper to turn an OF task into JSON-able plain object
+  function serializeTask(t) {
+    return {
+      id:         String(t.id),
+      name:       t.name,
+      note:       t.note,
+      flagged:    t.flagged,
+      deferDate:  t.deferDate ? t.deferDate.toISOString() : null,
+      dueDate:    t.dueDate   ? t.dueDate.toISOString()   : null,
+      duration:   t.estimatedMinutesRemaining,
+      projectId:  t.project ? String(t.project.id) : null,
+      folderId:   (t.project && t.project.folder) ? String(t.project.folder.id) : null,
+      contexts:   t.tags.map(x => String(x.id)),
+      completed:  t.completed
+    };
+  }
+
+  // countOfInbox → number of items in the Inbox
+  lib.countOfInbox = function() {
+    return inbox.length;
+  };
+
+  // listInbox → all tasks currently in the Inbox
+  lib.listInbox = function() {
+    return inbox.map(serializeTask);
+  };
+
+  // listRemaining → all incomplete tasks anywhere
+  lib.listRemaining = function() {
+    return flattenedTasks
+      .filter(t => !t.completed)
+      .map(serializeTask);
+  };
+
+  // getTask({ taskId }) → one task by UUID
+  lib.getTask = function(params) {
+    let task = flattenedTasks.find(t => String(t.id) === params.taskId);
+    return task ? serializeTask(task) : null;
+  };
+
+  // MCP bridge entrypoint: dispatch JSON-RPC over lib.request
+  lib.request = function(raw) {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch (e) {
+      throw new Error("Invalid JSON to lib.request(): " + e);
+    }
+    let method = msg.method;
+    let params = msg.params || {};
+    if (typeof lib[method] !== "function") {
+      throw new Error("Unknown method '" + method + "'");
+    }
+    let result = lib[method](params);
+    return JSON.stringify({ result });
+  };
+
+  return lib;
+})();
