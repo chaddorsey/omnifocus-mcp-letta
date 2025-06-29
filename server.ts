@@ -1,14 +1,14 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z } from "zod";
-import { callOmniFocus } from "./bridge.js";
+import { McpServer }              from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport }   from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z }                      from "zod";
+import { callOmniFocus }          from "./bridge.js";
 
 const server = new McpServer({
-  name: "omnifocus",
+  name:    "omnifocus",
   version: "1.0.0",
 });
 
-// Helper to return JSON as a single text block
+// helper: wrap any JS value as a single text response
 function asJsonText(body: unknown) {
   return {
     content: [
@@ -50,15 +50,28 @@ server.tool(
 );
 
 //
-// ─── LIST ALL INBOX TASKS ────────────────────────────────────────────────────────
+// ─── LIST ALL PROJECTS ───────────────────────────────────────────────────────────
 //
 server.tool(
-  "listInbox",
-  "Return all of the tasks currently in your Inbox",
+  "listProjects",
+  "Return all your OmniFocus projects",
   /* no parameters */ {},
   async (_args, _extra) => {
-    const inboxTasks = await callOmniFocus({ command: "listInbox" });
-    return asJsonText(inboxTasks);
+    const list = await callOmniFocus({ command: "listProjects" });
+    return asJsonText(list);
+  }
+);
+
+//
+// ─── LIST ALL TAGS ───────────────────────────────────────────────────────────────
+//
+server.tool(
+  "listTags",
+  "Return all your OmniFocus tags",
+  /* no parameters */ {},
+  async (_args, _extra) => {
+    const list = await callOmniFocus({ command: "listTags" });
+    return asJsonText(list);
   }
 );
 
@@ -68,7 +81,7 @@ server.tool(
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("✅ OmniFocus MCP server running on stdio");
+  console.error("✅ OmniFocus MCP running on stdio");
 }
 
 main().catch((err) => {

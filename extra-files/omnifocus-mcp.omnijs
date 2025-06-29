@@ -7,9 +7,10 @@
   "description": "MCP bridge library for OmniFocus"
 }*/
 (() => {
+  // version must be passed as a Version object
   var lib = new PlugIn.Library(new Version("0.1.0"));
 
-  // Helper to turn an OF task into JSON-able plain object
+  // helper: turn a Task into a plain JSON-able object
   function serializeTask(t) {
     return {
       id:         String(t.id),
@@ -26,30 +27,37 @@
     };
   }
 
-  // countOfInbox → number of items in the Inbox
-  lib.countOfInbox = function() {
-    return inbox.length;
-  };
-
-  // listInbox → all tasks currently in the Inbox
-  lib.listInbox = function() {
-    return inbox.map(serializeTask);
-  };
-
-  // listRemaining → all incomplete tasks anywhere
+  // ─── listRemaining → all incomplete tasks ────────────────────────────────────
   lib.listRemaining = function() {
     return flattenedTasks
       .filter(t => !t.completed)
       .map(serializeTask);
   };
 
-  // getTask({ taskId }) → one task by UUID
+  // ─── getTask → find by ID ─────────────────────────────────────────────────────
   lib.getTask = function(params) {
     let task = flattenedTasks.find(t => String(t.id) === params.taskId);
     return task ? serializeTask(task) : null;
   };
 
-  // MCP bridge entrypoint: dispatch JSON-RPC over lib.request
+  // ─── listProjects → all projects ──────────────────────────────────────────────
+  lib.listProjects = function() {
+    return flattenedProjects.map(p => ({
+      id:   String(p.id),
+      name: p.name
+    }));
+  };
+
+  // ─── listTags → all tags ──────────────────────────────────────────────────────
+  lib.listTags = function() {
+    return flattenedTags.map(t => ({
+      id:   String(t.id),
+      name: t.name
+    }));
+  };
+
+  // ─── MCP bridge entrypoint ────────────────────────────────────────────────────
+  // Called via AppleScript: lib.request(jsonString)
   lib.request = function(raw) {
     let msg;
     try {
@@ -57,12 +65,12 @@
     } catch (e) {
       throw new Error("Invalid JSON to lib.request(): " + e);
     }
-    let method = msg.method;
+    let fn     = msg.method;
     let params = msg.params || {};
-    if (typeof lib[method] !== "function") {
-      throw new Error("Unknown method '" + method + "'");
+    if (typeof lib[fn] !== "function") {
+      throw new Error("Unknown method '" + fn + "'");
     }
-    let result = lib[method](params);
+    let result = lib[fn](params);
     return JSON.stringify({ result });
   };
 

@@ -6,7 +6,7 @@ const server = new McpServer({
     name: "omnifocus",
     version: "1.0.0",
 });
-// Helper to return JSON as a single text block
+// helper: wrap any JS value as a single text response
 function asJsonText(body) {
     return {
         content: [
@@ -36,12 +36,20 @@ server.tool("getTask", "Fetch details for one task", { taskId: z.string().descri
     return asJsonText(task);
 });
 //
-// ─── LIST ALL INBOX TASKS ────────────────────────────────────────────────────────
+// ─── LIST ALL PROJECTS ───────────────────────────────────────────────────────────
 //
-server.tool("listInbox", "Return all of the tasks currently in your Inbox", 
+server.tool("listProjects", "Return all your OmniFocus projects", 
 /* no parameters */ {}, async (_args, _extra) => {
-    const inboxTasks = await callOmniFocus({ command: "listInbox" });
-    return asJsonText(inboxTasks);
+    const list = await callOmniFocus({ command: "listProjects" });
+    return asJsonText(list);
+});
+//
+// ─── LIST ALL TAGS ───────────────────────────────────────────────────────────────
+//
+server.tool("listTags", "Return all your OmniFocus tags", 
+/* no parameters */ {}, async (_args, _extra) => {
+    const list = await callOmniFocus({ command: "listTags" });
+    return asJsonText(list);
 });
 //
 // ─── BOOTSTRAP & START ──────────────────────────────────────────────────────────
@@ -49,7 +57,7 @@ server.tool("listInbox", "Return all of the tasks currently in your Inbox",
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error("✅ OmniFocus MCP server running on stdio");
+    console.error("✅ OmniFocus MCP running on stdio");
 }
 main().catch((err) => {
     console.error("Fatal error starting OmniFocus MCP:", err);
