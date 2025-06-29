@@ -3,20 +3,18 @@
   "targets":     ["omnifocus"],
   "identifier":  "omnifocus-mcp",
   "author":      "Chad Dorsey",
-  "version":     "0.1.0",
+  "version":     "0.1.1",
   "description": "MCP bridge library for OmniFocus"
 }*/
 (() => {
-  var lib = new PlugIn.Library(new Version("0.1.0"));
+  var lib = new PlugIn.Library(new Version("0.1.1"));
 
-  // Extract the raw UUID from an ObjectIdentifier string "[object …: Task abc123]"
   function bareId(objId) {
     const s = String(objId);
     const m = s.match(/ ([^ ]+)\]$/);
     return m ? m[1] : s;
   }
 
-  // Turn a Task into a serializable plain object
   function serializeTask(t) {
     return {
       id:        bareId(t.id),
@@ -35,95 +33,108 @@
     };
   }
 
-  // ─── listRemaining → all incomplete tasks ───────────────────────────────
-  lib.listRemaining = function() {
-    return flattenedTasks
-      .filter(t => !t.completed)
-      .map(serializeTask);
+  lib.listRemaining = () =>
+    flattenedTasks.filter(t => !t.completed).map(serializeTask);
+
+  lib.getTask = params => {
+    const t = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    return t ? serializeTask(t) : null;
   };
 
-  // ─── getTask → get one by id ───────────────────────────────────────────
-  lib.getTask = function(params) {
-    const task = flattenedTasks.find(
-      t => bareId(t.id) === params.taskId
-    );
-    return task ? serializeTask(task) : null;
-  };
+  lib.listProjects = () =>
+    flattenedProjects.map(p => ({ id: bareId(p.id), name: p.name }));
 
-  // ─── listProjects → all projects ────────────────────────────────────────
-  lib.listProjects = function() {
-    return flattenedProjects.map(p => ({
-      id:   bareId(p.id),
-      name: p.name
-    }));
-  };
+  lib.listTags = () =>
+    flattenedTags.map(t => ({ id: bareId(t.id), name: t.name }));
 
-  // ─── listTags → all tags ────────────────────────────────────────────────
-  lib.listTags = function() {
-    return flattenedTags.map(t => ({
-      id:   bareId(t.id),
-      name: t.name
-    }));
-  };
-
-  // ─── listTasksByProject → all tasks inside a project ──────────────────
-  lib.listTasksByProject = function(params) {
-    const proj = flattenedProjects.find(
-      p => bareId(p.id) === params.projectId
-    );
-    if (!proj) {
-      throw new Error("Unknown project ID: " + params.projectId);
-    }
+  lib.listTasksByProject = params => {
+    const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+    if (!proj) throw new Error("Unknown project ID: " + params.projectId);
     return proj.flattenedTasks.map(serializeTask);
   };
 
-  // ─── markComplete / markIncomplete ─────────────────────────────────────
-  lib.markComplete = function(params) {
-    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
-    if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    task.markComplete();
-    return serializeTask(task);
-  };
-  lib.markIncomplete = function(params) {
-    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
-    if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    task.markIncomplete();
-    return serializeTask(task);
+  lib.createTask = params => {
+    let proj = null;
+    if (params.projectId) {
+      proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!proj) throw new Error("Unknown project ID: " + params.projectId);
+    }
+    const tags = (params.tagIds || []).map(id => {
+      const tag = flattenedTags.find(t => bareId(t.id) === id);
+      if (!tag) throw new Error("Unknown tag ID: " + id);
+      return tag;
+    });
+
+    const t = new Task();
+    t.name = params.name;
+    if (proj)       t.project    = proj;
+    if (params.note !== undefined)    t.note     = params.note;
+    if (params.flagged !== undefined) t.flagged  = params.flagged;
+    if (params.deferDate)             t.deferDate = new Date(params.deferDate);
+    if (params.dueDate)               t.dueDate   = new Date(params.dueDate);
+    tags.forEach(tag => t.addTag(tag));
+    return serializeTask(t);
   };
 
-  // ─── setTitle / setNote / setDeferDate ──────────────────────────────────
-  lib.setTitle = function(params) {
-    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
-    if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    task.name = params.name;
-    return serializeTask(task);
-  };
-  lib.setNote = function(params) {
-    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
-    if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    task.note = params.note;
-    return serializeTask(task);
-  };
-  lib.setDeferDate = function(params) {
-    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
-    if (!task) throw new Error("Unknown task ID: " + params.taskId);
-    task.deferDate = params.deferDate ? new Date(params.deferDate) : null;
-    return serializeTask(task);
+  lib.updateTask = params => {
+    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
+    if (!t) throw new Error("Unknown task ID: " + params.taskId);
+
+    if (params.name      !== undefined) t.name      = params.name;
+    if (params.note      !== undefined) t.note      = params.note;
+    if (params.flagged   !== undefined) t.flagged   = params.flagged;
+    if (params.completed !== undefined) t.completed = params.completed;
+    if (params.deferDate               ) t.deferDate = new Date(params.deferDate);
+    if (params.dueDate                 ) t.dueDate   = new Date(params.dueDate);
+
+    if (params.projectId) {
+      const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!proj) throw new Error("Unknown project ID: " + params.projectId);
+      t.project = proj;
+    }
+    if (params.tagIds) {
+      t.tags.forEach(tag => t.removeTag(tag));
+      params.tagIds.forEach(id => {
+        const tag = flattenedTags.find(x => bareId(x.id) === id);
+        if (!tag) throw new Error("Unknown tag ID: " + id);
+        t.addTag(tag);
+      });
+    }
+    return serializeTask(t);
   };
 
-  // ─── Bridge entrypoint (called via AppleScript) ────────────────────────
-  lib.request = function(raw) {
+  lib.completeTask = params => {
+    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
+    if (!t) throw new Error("Unknown task ID: " + params.taskId);
+    t.markComplete();
+    return { success: true };
+  };
+
+/*
+  // ■■■ Newly bumped-and-loaded methods:
+  lib.setDueDate = params => {
+    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
+    if (!t) throw new Error("Unknown task ID: " + params.taskId);
+    t.dueDate   = params.dueDate   ? new Date(params.dueDate)   : null;
+    return { success: true };
+  };
+
+  lib.setDeferDate = params => {
+    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
+    if (!t) throw new Error("Unknown task ID: " + params.taskId);
+    t.deferDate = params.deferDate ? new Date(params.deferDate) : null;
+    return { success: true };
+  };
+
+*/
+
+  lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
     catch (e) { throw new Error("Invalid JSON: " + e); }
-
-    const fn     = msg.method;
-    const params = msg.params || {};
-    if (typeof lib[fn] !== "function") {
-      throw new Error("Unknown method '" + fn + "'");
-    }
-    const result = lib[fn](params);
-    return JSON.stringify({ result });
+    const fn = msg.method, params = msg.params || {};
+    if (typeof lib[fn] !== "function") throw new Error("Unknown method '" + fn + "'");
+    return JSON.stringify({ result: lib[fn](params) });
   };
 
   return lib;

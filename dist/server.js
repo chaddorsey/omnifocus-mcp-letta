@@ -6,99 +6,101 @@ const server = new McpServer({
     name: "omnifocus",
     version: "1.0.0",
 });
-// helper: wrap any JS value as a single text response
 function asJsonText(body) {
     return {
         content: [
-            {
-                type: "text",
-                text: JSON.stringify(body, null, 2),
-            },
+            { type: "text", text: JSON.stringify(body, null, 2) }
         ],
     };
 }
-//
-// ─── LIST ALL INCOMPLETE TASKS ───────────────────────────────────────────────────
-//
-server.tool("listRemaining", "Return all of your incomplete OmniFocus tasks", 
-/* no parameters */ {}, async (_args, _extra) => {
+server.tool("listRemaining", "Return all of your incomplete OmniFocus tasks", {}, async () => {
     const tasks = await callOmniFocus({ command: "listRemaining" });
     return asJsonText(tasks);
 });
-//
-// ─── FETCH A SINGLE TASK BY ID ──────────────────────────────────────────────────
-//
-server.tool("getTask", "Fetch details for one task", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
-    const task = await callOmniFocus({
-        command: "getTask",
-        args: { taskId },
-    });
+server.tool("getTask", "Fetch details for one task", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }) => {
+    const task = await callOmniFocus({ command: "getTask", args: { taskId } });
     return asJsonText(task);
 });
-//
-// ─── LIST ALL PROJECTS ───────────────────────────────────────────────────────────
-//
-server.tool("listProjects", "Return all your OmniFocus projects", 
-/* no parameters */ {}, async (_args, _extra) => {
+server.tool("listProjects", "Return all your OmniFocus projects", {}, async () => {
     const list = await callOmniFocus({ command: "listProjects" });
     return asJsonText(list);
 });
-//
-// ─── LIST ALL TAGS ───────────────────────────────────────────────────────────────
-//
-server.tool("listTags", "Return all your OmniFocus tags", 
-/* no parameters */ {}, async (_args, _extra) => {
+server.tool("listTags", "Return all your OmniFocus tags", {}, async () => {
     const list = await callOmniFocus({ command: "listTags" });
     return asJsonText(list);
 });
-//
-// ─── LIST TASKS BY PROJECT ──────────────────────────────────────────────────────
-//
-server.tool("listTasksByProject", "Return all tasks inside a specific OmniFocus project (including nested tasks)", { projectId: z.string().describe("The project’s UUID") }, async ({ projectId }, _extra) => {
+server.tool("listTasksByProject", "Return all tasks inside a specific OmniFocus project (including nested tasks)", { projectId: z.string().describe("The project’s UUID") }, async ({ projectId }) => {
     const tasks = await callOmniFocus({
         command: "listTasksByProject",
-        args: { projectId },
+        args: { projectId }
     });
     return asJsonText(tasks);
 });
-//
-// ─── MARK COMPLETE / INCOMPLETE ────────────────────────────────────────────────
-//
-server.tool("markComplete", "Mark a task as complete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
-    const result = await callOmniFocus({ command: "markComplete", args: { taskId } });
-    return asJsonText(result);
+server.tool("createTask", "Create a new OmniFocus task", {
+    name: z.string().describe("Task title"),
+    note: z.string().optional().describe("Optional note"),
+    projectId: z.string().optional().describe("Optional project UUID"),
+    tagIds: z.array(z.string()).optional().describe("Optional tag UUIDs"),
+    deferDate: z.string().optional().describe("Optional ISO defer date"),
+    dueDate: z.string().optional().describe("Optional ISO due date"),
+    flagged: z.boolean().optional().describe("Optional flagged state")
+}, async (args) => {
+    const task = await callOmniFocus({ command: "createTask", args });
+    return asJsonText(task);
 });
-server.tool("markIncomplete", "Mark a task as incomplete", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }, _extra) => {
-    const result = await callOmniFocus({ command: "markIncomplete", args: { taskId } });
-    return asJsonText(result);
-});
-//
-// ─── UPDATE TITLE / NOTE / DEFER DATE ──────────────────────────────────────────
-//
-server.tool("setTitle", "Update a task’s title", {
+server.tool("updateTask", "Update fields on an existing OmniFocus task", {
     taskId: z.string().describe("The task’s UUID"),
-    name: z.string().describe("New title for the task"),
-}, async ({ taskId, name }, _extra) => {
-    const result = await callOmniFocus({ command: "setTitle", args: { taskId, name } });
+    name: z.string().optional().describe("New title"),
+    note: z.string().optional().describe("New note"),
+    flagged: z.boolean().optional().describe("Flagged state"),
+    completed: z.boolean().optional().describe("Completed state"),
+    deferDate: z.string().optional().describe("ISO defer date"),
+    dueDate: z.string().optional().describe("ISO due date"),
+    projectId: z.string().optional().describe("New project UUID"),
+    tagIds: z.array(z.string()).optional().describe("New tag UUIDs")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "updateTask", args });
     return asJsonText(result);
 });
-server.tool("setNote", "Update a task’s note", {
-    taskId: z.string().describe("The task’s UUID"),
-    note: z.string().describe("New note content for the task"),
-}, async ({ taskId, note }, _extra) => {
-    const result = await callOmniFocus({ command: "setNote", args: { taskId, note } });
+server.tool("completeTask", "Mark an OmniFocus task as completed", { taskId: z.string().describe("The task’s UUID") }, async ({ taskId }) => {
+    const result = await callOmniFocus({ command: "completeTask", args: { taskId } });
     return asJsonText(result);
 });
-server.tool("setDeferDate", "Update a task’s defer date (ISO string or null)", {
-    taskId: z.string().describe("The task’s UUID"),
-    deferDate: z.string().nullable().describe("New defer date in ISO format, or null"),
-}, async ({ taskId, deferDate }, _extra) => {
-    const result = await callOmniFocus({ command: "setDeferDate", args: { taskId, deferDate } });
+/*
+// ←— **NEW** MCP tools for setting/clearing dates
+
+server.tool(
+  "setDueDate",
+  "Set or clear a task’s due date",
+  {
+    taskId:  z.string().describe("The task’s UUID"),
+    dueDate: z.string().nullable().describe("ISO due date to set, or null to clear")
+  },
+  async ({ taskId, dueDate }) => {
+    const result = await callOmniFocus({
+      command: "setDueDate",
+      args:    { taskId, dueDate }
+    });
     return asJsonText(result);
-});
-//
-// ─── BOOTSTRAP & START ──────────────────────────────────────────────────────────
-//
+  }
+);
+
+server.tool(
+  "setDeferDate",
+  "Set or clear a task’s defer date",
+  {
+    taskId:    z.string().describe("The task’s UUID"),
+    deferDate: z.string().nullable().describe("ISO defer date to set, or null to clear")
+  },
+  async ({ taskId, deferDate }) => {
+    const result = await callOmniFocus({
+      command: "setDeferDate",
+      args:    { taskId, deferDate }
+    });
+    return asJsonText(result);
+  }
+);
+*/
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
