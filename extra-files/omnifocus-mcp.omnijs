@@ -9,6 +9,52 @@
 (() => {
   var lib = new PlugIn.Library(new Version("0.1.1"));
 
+  // Performance optimization: Simple caching for expensive operations
+  const queryCache = new Map();
+  const CACHE_TTL = 30000; // 30 seconds
+  
+  function getCacheKey(method, params) {
+    return method + ':' + JSON.stringify(params);
+  }
+  
+  function getCached(key) {
+    const cached = queryCache.get(key);
+    if (cached && (Date.now() - cached.timestamp) < CACHE_TTL) {
+      return cached.result;
+    }
+    queryCache.delete(key);
+    return null;
+  }
+  
+  function setCached(key, result) {
+    queryCache.set(key, { result, timestamp: Date.now() });
+    // Simple cache cleanup: remove old entries when cache gets large
+    if (queryCache.size > 50) {
+      const oldEntries = [];
+      const now = Date.now();
+      for (const [k, v] of queryCache.entries()) {
+        if ((now - v.timestamp) > CACHE_TTL) {
+          oldEntries.push(k);
+        }
+      }
+      oldEntries.forEach(k => queryCache.delete(k));
+    }
+  }
+  
+  // Performance monitoring for optimization verification
+  function withTiming(methodName, fn) {
+    return function(params) {
+      const start = Date.now();
+      const result = fn.call(this, params);
+      const duration = Date.now() - start;
+      
+      // Log performance info (visible in OmniFocus console)
+      console.log(`${methodName}: ${duration}ms, cached: ${getCached(getCacheKey(methodName, params || {})) !== null}`);
+      
+      return result;
+    };
+  }
+
   function bareId(objId) {
     const s = String(objId);
     const m = s.match(/ ([^ ]+)\]$/);
@@ -34,8 +80,30 @@
     };
   }
 
-  lib.listRemaining = () =>
-    flattenedTasks.filter(t => !t.completed).map(serializeTask);
+  lib.listRemaining = () => {
+    const startTime = Date.now();
+    
+    // Check cache first for performance  
+    const cacheKey = getCacheKey('listRemaining', {});
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`listRemaining: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    // Single-pass filtering and serialization
+    const results = [];
+    for (const t of flattenedTasks) {
+      if (!t.completed) {
+        results.push(serializeTask(t));
+      }
+    }
+    
+    // Cache the result
+    setCached(cacheKey, results);
+    console.log(`listRemaining: ${Date.now() - startTime}ms (processed ${results.length} results)`);
+    return results;
+  };
 
   lib.getTask = params => {
     const t = flattenedTasks.find(t => bareId(t.id) === params.taskId);
@@ -55,99 +123,122 @@
   };
 
   lib.listTasksByTag = params => {
+    const startTime = Date.now();
+    
+    // Check cache first for performance
+    const cacheKey = getCacheKey('listTasksByTag', params);
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`listTasksByTag: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+
     const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
     if (!tag) throw new Error("Unknown tag ID: " + params.tagId);
     
-    // Get all tasks with this tag
-    let tasks = flattenedTasks.filter(t => 
-      t.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
-    );
-    
-    // Apply completion filtering (default: exclude completed)
-    const includeCompleted = params.includeCompleted || false;
-    if (!includeCompleted) {
-      tasks = tasks.filter(t => !t.completed);
-    }
-    
-    // Apply project scoping if specified
+    // Validate project if specified
+    let targetProjectId = null;
     if (params.projectId) {
       const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
       if (!proj) throw new Error("Unknown project ID: " + params.projectId);
-      tasks = tasks.filter(t => t.project && bareId(t.project.id) === params.projectId);
+      targetProjectId = params.projectId;
     }
     
-    return tasks.map(serializeTask);
+    // Single-pass filtering with early termination
+    const results = [];
+    const includeCompleted = params.includeCompleted || false;
+    
+    for (const t of flattenedTasks) {
+      // Check if task has the required tag (most selective filter first)
+      if (!t.tags.some(taskTag => bareId(taskTag.id) === params.tagId)) continue;
+      
+      // Apply completion filter
+      if (!includeCompleted && t.completed) continue;
+      
+      // Apply project scoping if specified
+      if (targetProjectId && (!t.project || bareId(t.project.id) !== targetProjectId)) continue;
+      
+      // Task passed all filters
+      results.push(serializeTask(t));
+    }
+    
+    // Cache the result
+    setCached(cacheKey, results);
+    console.log(`listTasksByTag: ${Date.now() - startTime}ms (processed ${results.length} results)`);
+    return results;
   };
 
   lib.queryTasks = params => {
-    // Start with all tasks or filter by project/tag for performance
-    let tasks;
+    const startTime = Date.now();
     
+    // Check cache first for performance
+    const cacheKey = getCacheKey('queryTasks', params);
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`queryTasks: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+
+    // Pre-parse date filters for efficiency
+    const dueBefore = params.dueBefore ? new Date(params.dueBefore) : null;
+    const dueAfter = params.dueAfter ? new Date(params.dueAfter) : null;
+    const deferBefore = params.deferBefore ? new Date(params.deferBefore) : null;
+    const deferAfter = params.deferAfter ? new Date(params.deferAfter) : null;
+
+    // Start with most efficient dataset
+    let sourceTasks;
     if (params.projectId) {
       const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
       if (!proj) throw new Error("Unknown project ID: " + params.projectId);
-      tasks = proj.flattenedTasks;
+      sourceTasks = proj.flattenedTasks;
     } else if (params.tagId) {
       const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
       if (!tag) throw new Error("Unknown tag ID: " + params.tagId);
-      tasks = flattenedTasks.filter(t => 
+      // Pre-filter by tag to reduce dataset size
+      sourceTasks = flattenedTasks.filter(t => 
         t.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
       );
     } else {
-      tasks = flattenedTasks;
+      sourceTasks = flattenedTasks;
     }
 
-    // Apply completion filter (default: exclude completed unless specified)
-    if (params.includeCompleted !== true) {
-      tasks = tasks.filter(t => !t.completed);
+    // Single-pass filtering for optimal performance
+    const results = [];
+    for (const t of sourceTasks) {
+      // Apply all filters in single pass with early termination
+      
+      // Completion filter (most common filter first)
+      if (params.includeCompleted !== true && t.completed) continue;
+      if (params.completed !== undefined && t.completed !== params.completed) continue;
+      
+      // Status filters (quick boolean checks)
+      if (params.flagged !== undefined && t.flagged !== params.flagged) continue;
+      if (params.dropped !== undefined && !t.active !== params.dropped) continue;
+      
+      // Date filters (pre-parsed for efficiency)
+      if (dueBefore && (!t.dueDate || t.dueDate >= dueBefore)) continue;
+      if (dueAfter && (!t.dueDate || t.dueDate <= dueAfter)) continue;
+      if (deferBefore && (!t.deferDate || t.deferDate >= deferBefore)) continue;
+      if (deferAfter && (!t.deferDate || t.deferDate <= deferAfter)) continue;
+      
+      // Duration filters
+      if (params.minDuration !== undefined && (!t.estimatedMinutes || t.estimatedMinutes < params.minDuration)) continue;
+      if (params.maxDuration !== undefined && (!t.estimatedMinutes || t.estimatedMinutes > params.maxDuration)) continue;
+      
+      // Task status filter (blocked tasks)
+      if (params.blocked !== undefined) {
+        const isBlocked = t.taskStatus === Task.Status.Blocked;
+        if (params.blocked !== isBlocked) continue;
+      }
+      
+      // Task passed all filters - serialize and add to results
+      results.push(serializeTask(t));
     }
 
-    // Apply status filters
-    if (params.flagged !== undefined) {
-      tasks = tasks.filter(t => t.flagged === params.flagged);
-    }
-    if (params.completed !== undefined) {
-      tasks = tasks.filter(t => t.completed === params.completed);
-    }
-
-    // Apply date filters
-    if (params.dueBefore) {
-      const beforeDate = new Date(params.dueBefore);
-      tasks = tasks.filter(t => t.dueDate && t.dueDate < beforeDate);
-    }
-    if (params.dueAfter) {
-      const afterDate = new Date(params.dueAfter);
-      tasks = tasks.filter(t => t.dueDate && t.dueDate > afterDate);
-    }
-    if (params.deferBefore) {
-      const beforeDate = new Date(params.deferBefore);
-      tasks = tasks.filter(t => t.deferDate && t.deferDate < beforeDate);
-    }
-    if (params.deferAfter) {
-      const afterDate = new Date(params.deferAfter);
-      tasks = tasks.filter(t => t.deferDate && t.deferDate > afterDate);
-    }
-
-    // Apply duration filters (estimated minutes)
-    if (params.minDuration !== undefined) {
-      tasks = tasks.filter(t => t.estimatedMinutes && t.estimatedMinutes >= params.minDuration);
-    }
-    if (params.maxDuration !== undefined) {
-      tasks = tasks.filter(t => t.estimatedMinutes && t.estimatedMinutes <= params.maxDuration);
-    }
-
-    // Apply task status filter (blocked tasks)
-    if (params.blocked !== undefined) {
-      tasks = tasks.filter(t => {
-        if (params.blocked) {
-          return t.taskStatus === Task.Status.Blocked;
-        } else {
-          return t.taskStatus !== Task.Status.Blocked;
-        }
-      });
-    }
-
-    return tasks.map(serializeTask);
+    // Cache the result for future queries
+    setCached(cacheKey, results);
+    console.log(`queryTasks: ${Date.now() - startTime}ms (processed ${results.length} results)`);
+    return results;
   };
 
   lib.createTask = params => {
@@ -170,6 +261,10 @@
     if (params.deferDate)             t.deferDate = new Date(params.deferDate);
     if (params.dueDate)               t.dueDate   = new Date(params.dueDate);
     tags.forEach(tag => t.addTag(tag));
+    
+    // Invalidate cache after mutation
+    queryCache.clear();
+    
     return serializeTask(t);
   };
 
@@ -199,6 +294,10 @@
         t.addTag(tag);
       });
     }
+    
+    // Invalidate cache after mutation
+    queryCache.clear();
+    
     return serializeTask(t);
   };
 
@@ -206,6 +305,10 @@
     const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
     if (!t) throw new Error("Unknown task ID: " + params.taskId);
     t.markComplete();
+    
+    // Invalidate cache after mutation
+    queryCache.clear();
+    
     return { success: true };
   };
 
@@ -215,6 +318,9 @@
     
     // Use the OmniFocus database deleteObject method
     deleteObject(t);
+    
+    // Invalidate cache after mutation
+    queryCache.clear();
     
     return { success: true, deleted: true };
   };
