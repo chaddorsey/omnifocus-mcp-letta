@@ -53,6 +53,31 @@
     return proj.flattenedTasks.map(serializeTask);
   };
 
+  lib.listTasksByTag = params => {
+    const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
+    if (!tag) throw new Error("Unknown tag ID: " + params.tagId);
+    
+    // Get all tasks with this tag
+    let tasks = flattenedTasks.filter(t => 
+      t.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
+    );
+    
+    // Apply completion filtering (default: exclude completed)
+    const includeCompleted = params.includeCompleted || false;
+    if (!includeCompleted) {
+      tasks = tasks.filter(t => !t.completed);
+    }
+    
+    // Apply project scoping if specified
+    if (params.projectId) {
+      const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!proj) throw new Error("Unknown project ID: " + params.projectId);
+      tasks = tasks.filter(t => t.project && bareId(t.project.id) === params.projectId);
+    }
+    
+    return tasks.map(serializeTask);
+  };
+
   lib.createTask = params => {
     let proj = null;
     if (params.projectId) {
