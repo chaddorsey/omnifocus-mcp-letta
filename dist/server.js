@@ -68,7 +68,8 @@ server.tool("updateTask", "Update fields on an existing OmniFocus task", {
     deferDate: z.string().optional().describe("ISO defer date"),
     dueDate: z.string().optional().describe("ISO due date"),
     projectId: z.string().optional().describe("New project UUID"),
-    tagIds: z.array(z.string()).optional().describe("New tag UUIDs")
+    tagIds: z.array(z.string()).optional().describe("New tag UUIDs"),
+    estimatedMinutes: z.number().positive().max(1440).optional().describe("Estimated duration in minutes (1-1440)")
 }, async (args) => {
     const result = await callOmniFocus({ command: "updateTask", args });
     return asJsonText(result);

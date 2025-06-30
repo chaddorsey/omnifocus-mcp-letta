@@ -111,6 +111,7 @@
     if (params.completed !== undefined) t.completed = params.completed;
     if (params.deferDate               ) t.deferDate = new Date(params.deferDate);
     if (params.dueDate                 ) t.dueDate   = new Date(params.dueDate);
+    if (params.estimatedMinutes !== undefined) t.estimatedMinutes = params.estimatedMinutes;
 
     if (params.projectId) {
       const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
