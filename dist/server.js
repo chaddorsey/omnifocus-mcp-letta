@@ -78,6 +78,23 @@ server.tool("completeTask", "Mark an OmniFocus task as completed", { taskId: z.s
     const result = await callOmniFocus({ command: "completeTask", args: { taskId } });
     return asJsonText(result);
 });
+server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional filtering by dates, duration, status, and scope", {
+    dueBefore: z.string().optional().describe("ISO date string for due date upper bound (find tasks due before this date)"),
+    dueAfter: z.string().optional().describe("ISO date string for due date lower bound (find tasks due after this date)"),
+    deferBefore: z.string().optional().describe("ISO date string for defer date upper bound (find tasks deferred before this date)"),
+    deferAfter: z.string().optional().describe("ISO date string for defer date lower bound (find tasks deferred after this date)"),
+    minDuration: z.number().positive().optional().describe("Minimum estimated duration in minutes"),
+    maxDuration: z.number().positive().optional().describe("Maximum estimated duration in minutes"),
+    flagged: z.boolean().optional().describe("Filter for flagged tasks (true=only flagged, false=only unflagged)"),
+    completed: z.boolean().optional().describe("Include completed tasks (true=only completed, false=only incomplete)"),
+    blocked: z.boolean().optional().describe("Filter for blocked tasks (true=only blocked, false=only unblocked)"),
+    projectId: z.string().optional().describe("Scope query to specific project UUID"),
+    tagId: z.string().optional().describe("Scope query to specific tag UUID"),
+    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)")
+}, async (args) => {
+    const tasks = await callOmniFocus({ command: "queryTasks", args });
+    return asJsonText(tasks);
+});
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
