@@ -113,6 +113,7 @@ server.tool(
     note:      z.string().optional().describe("New note"),
     flagged:   z.boolean().optional().describe("Flagged state"),
     completed: z.boolean().optional().describe("Completed state"),
+    dropped:   z.boolean().optional().describe("Dropped state (inactive tasks)"),
     deferDate: z.string().optional().describe("ISO defer date"),
     dueDate:   z.string().optional().describe("ISO due date"),
     projectId: z.string().optional().describe("New project UUID"),

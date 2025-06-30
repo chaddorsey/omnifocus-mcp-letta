@@ -29,7 +29,8 @@
                 ? bareId(t.project.folder.id)
                 : null,
       contexts:  t.tags.map(x => bareId(x.id)),
-      completed: t.completed
+      completed: t.completed,
+      dropped:   !t.active
     };
   }
 
@@ -180,6 +181,7 @@
     if (params.note      !== undefined) t.note      = params.note;
     if (params.flagged   !== undefined) t.flagged   = params.flagged;
     if (params.completed !== undefined) t.completed = params.completed;
+    if (params.dropped   !== undefined) t.active    = !params.dropped; // dropped = !active
     if (params.deferDate               ) t.deferDate = new Date(params.deferDate);
     if (params.dueDate                 ) t.dueDate   = new Date(params.dueDate);
     if (params.estimatedMinutes !== undefined) t.estimatedMinutes = params.estimatedMinutes;
