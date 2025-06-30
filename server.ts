@@ -87,6 +87,22 @@ server.tool(
 );
 
 server.tool(
+  "listInbox",
+  "Return all tasks currently in the OmniFocus inbox for processing",
+  {
+    includeCompleted: z.boolean().optional().describe("Include completed inbox items (default: false)"),
+    limit: z.number().int().positive().optional().describe("Maximum number of inbox items to return for performance")
+  },
+  async (args) => {
+    const inboxItems = await callOmniFocus({
+      command: "listInbox",
+      args
+    });
+    return asJsonText(inboxItems);
+  }
+);
+
+server.tool(
   "createTask",
   "Create a new OmniFocus task",
   {

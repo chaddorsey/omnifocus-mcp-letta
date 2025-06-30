@@ -1,205 +1,242 @@
-# PBI-2: Task Mutation Operations
+# PBI-2: Inbox and Organizational Management
 
 [View in Backlog](../backlog.md#user-content-2)
 
 ## Overview
 
-This PBI enables full task lifecycle management through the MCP interface, allowing AI assistants to create, update, and delete tasks based on natural language conversations. Building on the query capabilities from PBI-1, this transforms the bridge from read-only to a complete task management interface that maintains data integrity while providing conversational task manipulation.
+This PBI enables comprehensive inbox processing and perspective management through the MCP interface, allowing AI assistants to help users efficiently process their task inbox and leverage their custom organizational systems. Building on the core CRUD capabilities from PBI-1, this adds the organizational workflow tools that make OmniFocus powerful for structured task management.
 
 ## Problem Statement
 
-While users can discuss task management with AI assistants, they cannot actually create or modify tasks without manual intervention in OmniFocus. This breaks the conversational flow and forces users to context-switch between AI discussion and manual task entry. The current bridge supports limited task creation through the existing `createTask` method, but lacks comprehensive update and deletion capabilities, as well as advanced features like parent/child task relationships.
+OmniFocus users rely heavily on two key organizational features that are currently inaccessible through AI conversations:
+
+1. **Inbox Processing**: New tasks and ideas land in the inbox and require processing (categorization, project assignment, etc.). Currently, users must manually switch to OmniFocus to process inbox items, breaking the conversational flow.
+
+2. **Perspective Management**: Users create custom perspectives (saved views/filters) to focus on specific contexts, but these perspectives aren't accessible through AI conversations, limiting the assistant's ability to provide contextual task recommendations.
+
+3. **Project Navigation**: While basic project listing exists, users need enhanced project hierarchy navigation to understand complex organizational structures and efficiently assign tasks to the right projects.
 
 ## User Stories
 
 ### Primary User Story
-As a task creator, I want to create, update, and manage tasks through AI conversations so that I can capture and modify tasks without manual OmniFocus interaction.
+As a project organizer, I want to manage my inbox and access all my perspectives through AI conversations so that I can process tasks efficiently and leverage my custom organizational systems.
 
 ### Supporting User Stories
-- As a meeting participant, I want to say "Create a task to follow up with John about the budget" and have it automatically created with proper metadata
-- As a project manager, I want to update multiple task attributes (dates, tags, projects, estimated duration) in a single conversation
-- As a routine manager, I want to create recurring tasks (daily, weekly, monthly) through AI conversation
-- As a workflow optimizer, I want to delete completed or obsolete tasks through AI conversation
-- As a hierarchical thinker, I want to create subtasks and manage parent/child relationships conversationally
-- As a busy professional, I want task changes to appear immediately in OmniFocus without manual synchronization
-- As a recurring task user, I want to modify recurrence patterns or update future instances of recurring tasks
+- As a busy professional, I want to say "process my inbox" and work through items conversationally with AI guidance
+- As a context switcher, I want to ask "show me my Focus perspective" and see relevant tasks for my current work context
+- As a project-oriented worker, I want to understand project hierarchies when assigning tasks: "What projects are under my Work folder?"
+- As a workflow optimizer, I want to bulk-process inbox items: "move all design tasks to the Design project"
+- As a perspective user, I want to create and modify perspectives through conversation: "create a perspective for urgent flagged items"
+- As an organizational reviewer, I want to see perspective usage: "which perspectives haven't I used lately?"
 
 ## Technical Approach
 
 ### Architecture
-Extend the existing task mutation capabilities with:
-1. **Enhanced Task Creation** with full metadata support and parent/child relationships
-2. **Comprehensive Task Updates** supporting atomic and batch operations
-3. **Safe Task Deletion** with recovery options and dependency handling
-4. **Relationship Management** for subtask creation and hierarchy manipulation
+Extend the existing bridge with three core organizational capabilities:
+1. **Inbox Operations** - List, process, and bulk-manage inbox items
+2. **Perspective Management** - Full CRUD operations for custom perspectives  
+3. **Enhanced Project Navigation** - Hierarchical project browsing and folder structure
 
 ### Implementation Strategy
-1. **Extend OmniFocus Plugin**: Enhance existing mutation methods in `omnifocus-mcp.omnijs`
-2. **Improve Bridge Layer**: Add transaction support and error recovery in `bridge.ts`
-3. **Update MCP Server**: Register enhanced tools with comprehensive validation
-4. **Add Data Integrity**: Implement rollback mechanisms and consistency checks
+1. **Extend OmniFocus Plugin**: Add inbox, perspective, and enhanced project methods to `omnifocus-mcp.omnijs`
+2. **Bridge Layer Enhancement**: Add organizational data caching and performance optimization
+3. **MCP Server Registration**: Register new tools with comprehensive validation schemas
+4. **Performance Optimization**: Cache perspective and hierarchy data for fast conversational access
 
 ### API Design
 ```typescript
-// Enhanced task creation
-createTask({
-  name: string,
+// Inbox Management
+listInbox({ 
+  includeCompleted?: boolean,
+  limit?: number 
+}) // Returns all inbox items with metadata
+
+processInboxItem({
+  taskId: string,
+  action: 'assign_project' | 'add_tags' | 'set_dates' | 'delete',
   projectId?: string,
   tagIds?: string[],
-  note?: string,
   deferDate?: string,
-  dueDate?: string,
-  parentTaskId?: string,
-  flagged?: boolean,
-  estimatedMinutes?: number,
-  repetitionRule?: RepetitionRule
-})
+  dueDate?: string
+}) // Process individual inbox item
 
-// Comprehensive task updates
-updateTask({
-  taskId: string,
-  fields: {
-    name?: string,
-    note?: string,
-    flagged?: boolean,
-    completed?: boolean,
-    deferDate?: string,
-    dueDate?: string,
-    projectId?: string,
-    tagIds?: string[],
-    parentTaskId?: string,
-    estimatedMinutes?: number,
-    repetitionRule?: RepetitionRule
-  }
-})
+bulkProcessInbox({
+  filter?: { containsText?: string, tagIds?: string[] },
+  action: InboxAction,
+  targetProjectId?: string,
+  tagIds?: string[]
+}) // Batch process inbox items
 
-// Safe task deletion
-deleteTask({
-  taskId: string,
-  force?: boolean,
-  preserveSubtasks?: boolean,
-  cancelRecurrence?: boolean
-})
+// Perspective Management  
+listPerspectives({
+  includeBuiltIn?: boolean
+}) // List all user and built-in perspectives
 
-// Recurring task management
-createRecurringTask({
+getPerspective({
+  perspectiveId: string
+}) // Get perspective definition and current tasks
+
+createPerspective({
   name: string,
-  repetitionRule: RepetitionRule,
-  // ... other task properties
-})
-updateRecurringTask({
-  taskId: string,
-  updateFuture?: boolean,
-  fields: TaskUpdateFields
-})
-getRecurrencePattern({ taskId: string })
+  rules: PerspectiveRules,
+  sort?: SortRule
+}) // Create new custom perspective
 
-// Batch operations
-batchUpdateTasks({
-  updates: Array<{
-    taskId: string,
-    fields: UpdateFields
-  }>
-})
+updatePerspective({
+  perspectiveId: string,
+  name?: string,
+  rules?: PerspectiveRules,
+  sort?: SortRule
+}) // Modify existing perspective
+
+deletePerspective({
+  perspectiveId: string
+}) // Delete custom perspective
+
+// Enhanced Project Navigation
+getProjectHierarchy({
+  folderId?: string,
+  maxDepth?: number,
+  includeCompleted?: boolean
+}) // Get hierarchical project structure
+
+listFolders({
+  parentFolderId?: string,
+  includeEmpty?: boolean  
+}) // List project folders
+
+getProjectsByFolder({
+  folderId: string,
+  includeSubfolders?: boolean
+}) // Get all projects in folder tree
 ```
 
 ## UX/UI Considerations
 
-### Conversational Design
-- **Natural Language Processing**: Parse task creation from statements like "I need to call the client tomorrow about the proposal"
-- **Context Preservation**: Remember conversation context for follow-up modifications
-- **Confirmation Patterns**: Confirm significant changes (deletions, project moves) before execution
-- **Undo Support**: Provide clear undo instructions for recent changes
+### Conversational Inbox Processing
+- **Natural Processing Flow**: "Let's go through my inbox" → present items one by one with context
+- **Smart Suggestions**: Analyze task names/notes to suggest appropriate projects and tags
+- **Batch Operations**: "Move all meeting-related tasks to the Meetings project"
+- **Progress Tracking**: Show progress through inbox processing session
 
-### Data Integrity UX
-- **Atomic Operations**: All task changes succeed or fail as a unit
-- **Immediate Feedback**: Confirm successful changes with task details
-- **Conflict Resolution**: Handle concurrent modifications gracefully
-- **Recovery Options**: Provide recovery mechanisms for accidental deletions
+### Perspective Integration
+- **Context Awareness**: "Show me what's important right now" → use user's Focus perspective
+- **Dynamic Perspective Creation**: "Create a perspective for this week's priorities"
+- **Perspective-Based Recommendations**: Use perspective rules to suggest task prioritization
 
-### Performance UX
-- **Optimistic Updates**: Show immediate feedback while operations complete
-- **Progress Indication**: Show progress for batch operations
-- **Error Recovery**: Provide clear paths forward when operations fail
-- **Validation Feedback**: Pre-validate inputs and provide immediate feedback
+### Project Organization
+- **Hierarchical Understanding**: Present project structure in conversational format
+- **Smart Project Assignment**: Suggest best-fit projects based on task content and folder structure
+- **Folder Navigation**: "What's in my Work folder?" → show sub-folders and projects
 
 ## Acceptance Criteria
 
-### Functional Requirements
-1. **Task Creation Works**:
-   - Create tasks with all metadata (tags, dates, notes, projects, estimated duration)
-   - Support parent/child task relationships
-   - Handle missing or invalid project/tag IDs gracefully
-   - Preserve task creation context and metadata
+### Inbox Management Requirements
+1. **Inbox Listing Works**:
+   - List all inbox items with task metadata
+   - Filter inbox by completion status and date ranges
+   - Performance: Handle large inboxes (500+ items) efficiently
 
-2. **Task Updates Work**:
-   - Update individual fields atomically (including estimated duration)
-   - Support batch updates across multiple tasks
-   - Maintain data consistency during updates
-   - Handle concurrent update conflicts
+2. **Individual Inbox Processing Works**:
+   - Assign inbox items to projects with validation
+   - Add/modify tags, dates, and other metadata
+   - Remove items from inbox after processing
+   - Maintain task integrity during processing
 
-3. **Recurring Task Management Works**:
-   - Create tasks with repetition rules (daily, weekly, monthly, custom)
-   - Update recurring tasks with options for future instances
-   - Handle recurrence pattern modifications
-   - Manage completion of recurring task instances
+3. **Bulk Inbox Processing Works**:
+   - Filter inbox items by text content and existing tags
+   - Apply actions to multiple items atomically
+   - Provide clear feedback on batch operation results
+   - Handle partial failures gracefully
 
-4. **Task Deletion Works**:
-   - Soft delete with recovery option
-   - Force delete for permanent removal
-   - Handle subtask deletion options
-   - Manage recurring task cancellation
-   - Prevent accidental data loss
+### Perspective Management Requirements
+1. **Perspective Access Works**:
+   - List all user-created and built-in perspectives
+   - Execute perspective queries and return current matching tasks
+   - Handle perspective rule evaluation correctly
+   - Maintain perspective metadata (creation date, usage stats)
 
-4. **Performance Standards**:
-   - Task operations complete within 200ms
-   - Batch operations scale linearly with task count
-   - No UI freezing during operations
-   - Memory usage remains stable
+2. **Perspective CRUD Works**:
+   - Create new perspectives with complex rule sets
+   - Modify existing perspective rules and sorting
+   - Delete custom perspectives (with safety checks)
+   - Validate perspective rules before saving
 
-### Non-Functional Requirements
-1. **Data Integrity**: All operations maintain OmniFocus database consistency
-2. **Error Handling**: Graceful handling of network issues, invalid IDs, and permission errors
-3. **Rollback Capability**: Failed operations don't leave partial state changes
-4. **Audit Trail**: All mutations are logged for debugging and recovery
+3. **Perspective Integration Works**:
+   - Use perspectives for contextual task recommendations
+   - Support perspective-based workflow automation
+   - Track perspective usage for optimization suggestions
+
+### Enhanced Project Navigation Requirements
+1. **Hierarchical Project Data Works**:
+   - Retrieve complete project folder hierarchy
+   - Navigate folder structures efficiently
+   - Show project counts and completion statistics
+   - Handle deep nesting without performance issues
+
+2. **Project Organization Support Works**:
+   - Suggest appropriate projects for task assignment
+   - Understand folder-based organization patterns
+   - Support project discovery through natural language queries
+
+### Performance Requirements
+- **Inbox Operations**: Complete within 300ms for up to 500 items
+- **Perspective Queries**: Execute within 500ms for complex rule sets  
+- **Hierarchy Navigation**: Load complete project tree within 200ms
+- **Memory Usage**: Organizational data caching uses < 50MB
 
 ## Dependencies
 
 ### Internal Dependencies
-- PBI-1 (Enhanced Query Operations) - required for task lookup and validation
-- Existing MCP bridge infrastructure
-- OmniFocus plugin mutation capabilities
+- **PBI-1**: Core task CRUD and query operations for task manipulation
+- **Existing Bridge Infrastructure**: Task and project data access
+- **MCP Server Framework**: Tool registration and validation
 
 ### External Dependencies
-- OmniFocus 3.13.1+ API for task manipulation
-- MCP SDK transaction support
-- Node.js file system access for temporary data
+- **OmniFocus 3.13.1+ API**: Inbox, perspective, and folder access
+- **JavaScript Automation**: Perspective rule evaluation and execution
+- **OmniFocus Database**: Read/write access to organizational structures
 
 ### Data Dependencies
-- OmniFocus task database write access
-- OmniFocus project and tag collections for validation
-- Task relationship data for parent/child operations
+- **Inbox Collection**: Real-time access to inbox items
+- **Perspective Definitions**: User-created and built-in perspective rules
+- **Project Hierarchy**: Folder structure and project organization
+
+## Project Management Scope
+
+### Included in PBI-2: Basic Project Navigation
+- **Project Listing**: Enhanced project browsing with hierarchy
+- **Folder Navigation**: Understanding project organization structure
+- **Project Discovery**: Finding appropriate projects for task assignment
+- **Hierarchy Viewing**: Browsing folder/project relationships
+
+### Excluded from PBI-2: Advanced Project Management
+Advanced project operations are **intentionally excluded** from PBI-2 and belong in **PBI-3: Hierarchy and Advanced Organization**:
+- **Project Creation**: Creating new projects and folders
+- **Project Moving**: Restructuring project hierarchy
+- **Project Templates**: Template-based project creation
+- **Project Configuration**: Changing project types, completion settings
+- **Folder Management**: Creating, moving, deleting folders
+
+**Rationale**: PBI-2 focuses on **using existing organizational structures** efficiently (inbox processing, perspectives, navigation), while PBI-3 will focus on **modifying and creating organizational structures** (hierarchy changes, project lifecycle, templates). This separation ensures PBI-2 delivers immediate workflow value without the complexity of structure modification.
 
 ## Open Questions
 
-1. **Transaction Scope**: Should we support multi-task transactions that can be rolled back as a unit?
-2. **Concurrent Access**: How should we handle multiple users/clients modifying the same tasks?
-3. **Validation Strategy**: Should we validate all references (projects, tags) before or during task creation?
-4. **Undo History**: How long should we maintain undo capability for deleted tasks?
-5. **Batch Size Limits**: What's the maximum number of tasks we should allow in batch operations?
-6. **Notification Strategy**: Should we notify other MCP clients when tasks are modified?
+1. **Inbox Processing UX**: Should we provide guided inbox processing sessions or always allow random access?
+2. **Perspective Caching**: How frequently should we refresh perspective results for performance vs. accuracy?
+3. **Hierarchy Depth**: What's the maximum folder nesting depth we should support efficiently?
+4. **Bulk Operation Limits**: What's the maximum number of items for bulk inbox processing?
+5. **Perspective Rule Complexity**: Should we support all OmniFocus perspective rule types or start with a subset?
+6. **Integration Strategy**: How should perspective results integrate with existing query operations from PBI-1?
 
 ## Related Tasks
 
-Task implementation will be defined in `tasks.md` once this PBI is approved and moves to "Agreed" status. The task breakdown will include:
+Task implementation will be defined in `tasks.md` once this PBI moves to "Agreed" status. The task breakdown will include:
 
-- Enhanced task creation method implementation
-- Comprehensive update operation development
-- Safe deletion mechanism implementation
-- Batch operation support
-- Transaction and rollback system
-- Data integrity validation
-- Error handling and recovery
-- Performance optimization
-- Integration testing with PBI-1
-- User acceptance testing for conversational workflows 
+- Inbox listing and individual processing implementation
+- Bulk inbox processing with filtering and actions
+- Perspective listing and query execution  
+- Perspective CRUD operations
+- Enhanced project hierarchy navigation
+- Performance optimization for organizational data
+- Integration testing with existing PBI-1 operations 

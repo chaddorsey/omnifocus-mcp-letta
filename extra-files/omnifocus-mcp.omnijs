@@ -325,6 +325,36 @@
     return { success: true, deleted: true };
   };
 
+  lib.listInbox = params => {
+    const startTime = Date.now();
+    
+    // Access the inbox collection - OmniFocus provides global 'inbox' variable
+    let inboxItems = Array.from(inbox);
+    
+    // Apply completion status filtering (default to excluding completed)
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    if (!includeCompleted) {
+      inboxItems = inboxItems.filter(task => !task.completed);
+    }
+    
+    // Apply limit if specified
+    const limit = params.limit;
+    if (limit !== undefined) {
+      if (typeof limit !== 'number' || limit <= 0 || !Number.isInteger(limit)) {
+        throw new Error("Limit must be a positive integer");
+      }
+      inboxItems = inboxItems.slice(0, limit);
+    }
+    
+    // Serialize all inbox items using existing task serialization
+    const results = inboxItems.map(serializeTask);
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] listInbox completed in ${processingTime}ms (${results.length} items)`);
+    
+    return results;
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
