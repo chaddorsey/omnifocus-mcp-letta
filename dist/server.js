@@ -36,6 +36,17 @@ server.tool("listTasksByProject", "Return all tasks inside a specific OmniFocus 
     });
     return asJsonText(tasks);
 });
+server.tool("listTasksByTag", "Return all tasks with a specific OmniFocus tag (context)", {
+    tagId: z.string().describe("The tag's UUID"),
+    includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
+    projectId: z.string().optional().describe("Scope to specific project UUID")
+}, async (args) => {
+    const tasks = await callOmniFocus({
+        command: "listTasksByTag",
+        args
+    });
+    return asJsonText(tasks);
+});
 server.tool("createTask", "Create a new OmniFocus task", {
     name: z.string().describe("Task title"),
     note: z.string().optional().describe("Optional note"),
