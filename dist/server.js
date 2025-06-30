@@ -57,6 +57,24 @@ server.tool("listInbox", "Return all tasks currently in the OmniFocus inbox for 
     });
     return asJsonText(inboxItems);
 });
+server.tool("processInboxItem", "Process an inbox item by performing multiple operations in a single call (assign project, add tags, set dates, rename, add notes, flag, set duration, or delete)", {
+    taskId: z.string().describe("The inbox task's UUID"),
+    projectId: z.string().optional().describe("Project UUID to assign task to (moves task out of inbox)"),
+    tagIds: z.array(z.string()).optional().describe("Tag UUIDs to add to the task"),
+    name: z.string().optional().describe("New task title/name"),
+    note: z.string().optional().describe("Task note content"),
+    flagged: z.boolean().optional().describe("Whether to flag the task"),
+    deferDate: z.string().optional().describe("ISO defer date"),
+    dueDate: z.string().optional().describe("ISO due date"),
+    estimatedMinutes: z.number().positive().max(1440).optional().describe("Estimated duration in minutes (1-1440)"),
+    deleteTask: z.boolean().optional().describe("Delete the task completely (mutually exclusive with other operations)")
+}, async (args) => {
+    const result = await callOmniFocus({
+        command: "processInboxItem",
+        args
+    });
+    return asJsonText(result);
+});
 server.tool("createTask", "Create a new OmniFocus task", {
     name: z.string().describe("Task title"),
     note: z.string().optional().describe("Optional note"),

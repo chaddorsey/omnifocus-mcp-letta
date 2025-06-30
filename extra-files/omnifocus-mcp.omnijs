@@ -355,6 +355,127 @@
     return results;
   };
 
+  lib.processInboxItem = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.taskId || typeof params.taskId !== 'string') {
+      throw new Error("Task ID is required and must be a non-empty string");
+    }
+    
+    // Find the task and verify it's in the inbox
+    const task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+    if (!task) {
+      throw new Error(`Task not found with ID: ${params.taskId}`);
+    }
+    
+    if (!task.inInbox) {
+      throw new Error(`Task ${params.taskId} is not in the inbox`);
+    }
+    
+    // Track which operations were performed for logging
+    const operations = [];
+    
+    // Handle project assignment (move out of inbox)
+    if (params.projectId) {
+      const project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`Project not found with ID: ${params.projectId}`);
+      }
+      moveTasks([task], project);
+      operations.push('assign_project');
+    }
+    
+    // Handle tag additions
+    if (params.tagIds && Array.isArray(params.tagIds) && params.tagIds.length > 0) {
+      const tags = params.tagIds.map(tagId => {
+        const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+        if (!tag) {
+          throw new Error(`Tag not found with ID: ${tagId}`);
+        }
+        return tag;
+      });
+      
+      // Add tags to the task (avoid duplicates)
+      tags.forEach(tag => {
+        if (!task.tags.some(existingTag => bareId(existingTag.id) === bareId(tag.id))) {
+          task.addTag(tag);
+        }
+      });
+      operations.push('add_tags');
+    }
+    
+    // Handle basic task property updates
+    if (params.name !== undefined) {
+      task.name = params.name;
+      operations.push('rename');
+    }
+    
+    if (params.note !== undefined) {
+      task.note = params.note;
+      operations.push('set_note');
+    }
+    
+    if (params.flagged !== undefined) {
+      task.flagged = params.flagged;
+      operations.push('flag');
+    }
+    
+    if (params.estimatedMinutes !== undefined) {
+      task.estimatedMinutes = params.estimatedMinutes;
+      operations.push('set_duration');
+    }
+    
+    // Handle date setting
+    if (params.deferDate || params.dueDate) {
+      if (params.deferDate) {
+        const deferDate = new Date(params.deferDate);
+        if (isNaN(deferDate.getTime())) {
+          throw new Error(`Invalid defer date format: ${params.deferDate}`);
+        }
+        task.deferDate = deferDate;
+      }
+      
+      if (params.dueDate) {
+        const dueDate = new Date(params.dueDate);
+        if (isNaN(dueDate.getTime())) {
+          throw new Error(`Invalid due date format: ${params.dueDate}`);
+        }
+        task.dueDate = dueDate;
+      }
+      operations.push('set_dates');
+    }
+    
+    // Handle deletion (this should be mutually exclusive with other operations)
+    if (params.deleteTask === true) {
+      if (operations.length > 0) {
+        throw new Error("Delete operation cannot be combined with other operations");
+      }
+      deleteObject(task);
+      
+      // Clear cache after mutation
+      queryCache.clear();
+      
+      const processingTime = Date.now() - startTime;
+      console.log(`[TIMING] processInboxItem (delete) completed in ${processingTime}ms`);
+      
+      return { success: true, deleted: true, taskId: params.taskId };
+    }
+    
+    // Ensure at least one operation was requested
+    if (operations.length === 0) {
+      throw new Error("At least one operation must be specified: projectId, tagIds, name, note, flagged, estimatedMinutes, deferDate, dueDate, or deleteTask");
+    }
+    
+    // Clear cache after mutations
+    queryCache.clear();
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] processInboxItem (${operations.join(', ')}) completed in ${processingTime}ms`);
+    
+    return serializeTask(task);
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
