@@ -95,6 +95,13 @@ server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional
     const tasks = await callOmniFocus({ command: "queryTasks", args });
     return asJsonText(tasks);
 });
+server.tool("deleteTask", "Permanently delete an OmniFocus task", {
+    taskId: z.string().describe("The task's UUID"),
+    force: z.boolean().optional().describe("Force deletion (currently unused, for future safety features)")
+}, async ({ taskId, force }) => {
+    const result = await callOmniFocus({ command: "deleteTask", args: { taskId, force } });
+    return asJsonText(result);
+});
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);

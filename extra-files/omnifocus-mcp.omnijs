@@ -207,6 +207,16 @@
     return { success: true };
   };
 
+  lib.deleteTask = params => {
+    const t = flattenedTasks.find(x => bareId(x.id) === params.taskId);
+    if (!t) throw new Error("Unknown task ID: " + params.taskId);
+    
+    // Use the OmniFocus database deleteObject method
+    deleteObject(t);
+    
+    return { success: true, deleted: true };
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
