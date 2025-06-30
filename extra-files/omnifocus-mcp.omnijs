@@ -476,6 +476,173 @@
     return serializeTask(task);
   };
 
+  lib.listPerspectives = params => {
+    const startTime = Date.now();
+    
+    // Access all perspectives (both built-in and custom)
+    const allPerspectives = Array.from(Perspective.all);
+    
+    // Process each perspective and extract metadata
+    const perspectives = allPerspectives.map(perspective => {
+      // Determine perspective type
+      let type;
+      let isBuiltin = false;
+      
+      try {
+        // Check if it's a built-in perspective
+        if (perspective.constructor.name === 'BuiltIn' || Perspective.BuiltIn.all.indexOf(perspective) !== -1) {
+          type = 'built-in';
+          isBuiltin = true;
+        } else {
+          type = 'custom';
+          isBuiltin = false;
+        }
+      } catch (error) {
+        // Fallback type detection
+        type = perspective.name && ['Inbox', 'Projects', 'Flagged', 'Forecast', 'Nearby', 'Review', 'Search', 'Tags'].includes(perspective.name) ? 'built-in' : 'custom';
+        isBuiltin = type === 'built-in';
+      }
+      
+      return {
+        id: bareId(perspective.id || perspective.identifier || perspective.name),
+        name: perspective.name,
+        type: type,
+        builtin: isBuiltin // for backwards compatibility
+      };
+    });
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] listPerspectives completed in ${processingTime}ms (${perspectives.length} perspectives)`);
+    
+    return perspectives;
+  };
+
+  lib.switchToPerspective = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.perspectiveId || typeof params.perspectiveId !== 'string') {
+      throw new Error("Perspective ID is required and must be a non-empty string");
+    }
+    
+    // Find the perspective by ID or name
+    const allPerspectives = Array.from(Perspective.all);
+    const perspective = allPerspectives.find(p => 
+      bareId(p.id || p.identifier || p.name) === params.perspectiveId ||
+      p.name === params.perspectiveId
+    );
+    
+    if (!perspective) {
+      throw new Error(`Perspective not found with ID or name: ${params.perspectiveId}`);
+    }
+    
+    // Get the main window and switch perspective
+    const mainWindow = document.windows[0];
+    if (!mainWindow) {
+      throw new Error("No OmniFocus window is available to switch perspective");
+    }
+    
+    // Switch to the perspective
+    mainWindow.perspective = perspective;
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] switchToPerspective completed in ${processingTime}ms`);
+    
+    return {
+      success: true,
+      perspectiveId: bareId(perspective.id || perspective.identifier || perspective.name),
+      perspectiveName: perspective.name,
+      message: `Switched to perspective: ${perspective.name}`
+    };
+  };
+
+  lib.listTasksByPerspective = params => {
+    const startTime = Date.now();
+    
+    // Get the main window
+    const mainWindow = document.windows[0];
+    if (!mainWindow) {
+      throw new Error("No OmniFocus window is available to query perspective tasks");
+    }
+    
+    let originalPerspective = null;
+    let perspective = null;
+    
+    // Handle perspective selection
+    if (params.perspectiveId) {
+      // Find the specified perspective
+      const allPerspectives = Array.from(Perspective.all);
+      perspective = allPerspectives.find(p => 
+        bareId(p.id || p.identifier || p.name) === params.perspectiveId ||
+        p.name === params.perspectiveId
+      );
+      
+      if (!perspective) {
+        throw new Error(`Perspective not found with ID or name: ${params.perspectiveId}`);
+      }
+      
+      // Save current perspective and switch to specified one
+      originalPerspective = mainWindow.perspective;
+      mainWindow.perspective = perspective;
+    } else {
+      // Use current perspective
+      perspective = mainWindow.perspective;
+      if (!perspective) {
+        throw new Error("No active perspective in the current window");
+      }
+    }
+    
+    // Get tasks from the content tree
+    const contentTree = mainWindow.content;
+    if (!contentTree || !contentTree.rootNode) {
+      throw new Error("No content tree available in the current window");
+    }
+    
+    // Collect all task objects from the tree
+    const tasks = [];
+    
+    // Use the apply function to walk through all nodes
+    contentTree.rootNode.apply(node => {
+      const obj = node.object;
+      // Check if the object is a Task
+      if (obj && obj.constructor.name === 'Task') {
+        // Apply completion filter if specified
+        const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+        if (includeCompleted || !obj.completed) {
+          tasks.push(obj);
+        }
+      }
+      return null; // Continue traversal
+    });
+    
+    // Apply limit if specified
+    let resultTasks = tasks;
+    if (params.limit !== undefined) {
+      if (typeof params.limit !== 'number' || params.limit <= 0 || !Number.isInteger(params.limit)) {
+        throw new Error("Limit must be a positive integer");
+      }
+      resultTasks = tasks.slice(0, params.limit);
+    }
+    
+    // Serialize tasks
+    const serializedTasks = resultTasks.map(serializeTask);
+    
+    // Restore original perspective if we changed it
+    if (originalPerspective) {
+      mainWindow.perspective = originalPerspective;
+    }
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] listTasksByPerspective completed in ${processingTime}ms (${serializedTasks.length} tasks from perspective: ${perspective.name})`);
+    
+    return {
+      perspectiveId: bareId(perspective.id || perspective.identifier || perspective.name),
+      perspectiveName: perspective.name,
+      taskCount: serializedTasks.length,
+      tasks: serializedTasks
+    };
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }

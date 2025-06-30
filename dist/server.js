@@ -75,6 +75,24 @@ server.tool("processInboxItem", "Process an inbox item by performing multiple op
     });
     return asJsonText(result);
 });
+server.tool("listPerspectives", "Return all OmniFocus perspectives (both built-in and custom) with metadata", {}, async () => {
+    const perspectives = await callOmniFocus({ command: "listPerspectives" });
+    return asJsonText(perspectives);
+});
+server.tool("switchToPerspective", "Switch OmniFocus to a specific perspective (by ID or name)", {
+    perspectiveId: z.string().describe("The perspective ID or name to switch to")
+}, async ({ perspectiveId }) => {
+    const result = await callOmniFocus({ command: "switchToPerspective", args: { perspectiveId } });
+    return asJsonText(result);
+});
+server.tool("listTasksByPerspective", "Get all tasks currently visible in a specific perspective (or current perspective if none specified)", {
+    perspectiveId: z.string().optional().describe("The perspective ID or name to query (if not provided, uses current perspective)"),
+    includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
+    limit: z.number().int().positive().optional().describe("Maximum number of tasks to return")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "listTasksByPerspective", args });
+    return asJsonText(result);
+});
 server.tool("createTask", "Create a new OmniFocus task", {
     name: z.string().describe("Task title"),
     note: z.string().optional().describe("Optional note"),

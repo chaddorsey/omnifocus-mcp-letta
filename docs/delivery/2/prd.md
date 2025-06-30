@@ -4,7 +4,9 @@
 
 ## Overview
 
-This PBI enables comprehensive inbox processing and perspective management through the MCP interface, allowing AI assistants to help users efficiently process their task inbox and leverage their custom organizational systems. Building on the core CRUD capabilities from PBI-1, this adds the organizational workflow tools that make OmniFocus powerful for structured task management.
+This PBI enables core inbox processing and essential perspective operations through the MCP interface, allowing AI assistants to help users efficiently process their task inbox and navigate between perspectives. Building on the core CRUD capabilities from PBI-1, this adds the essential organizational workflow tools that make OmniFocus practical for daily task management.
+
+**Scope Refinement**: This PBI focuses on frequently-used organizational operations: inbox processing and perspective navigation (list + switch). Advanced perspective management (create, update, delete perspectives) has been moved to PBI-3 to prioritize project/folder navigation features that are used more frequently by most users.
 
 ## Problem Statement
 
