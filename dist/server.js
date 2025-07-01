@@ -446,6 +446,30 @@ server.tool("getTaskSubtasks", "Get detailed information about all subtasks of a
     const result = await callOmniFocus({ command: "getTaskSubtasks", args });
     return asJsonText(result);
 });
+server.tool("moveTask", "Move a task between projects or within project hierarchy while preserving relationships", {
+    taskId: z.string().describe("Task UUID to move"),
+    targetProjectId: z.string().optional().describe("Target project UUID (omit for inbox)"),
+    parentTaskId: z.string().optional().describe("Parent task UUID for creating subtask relationship (omit for project root level)"),
+    position: z.number().int().min(0).optional().describe("Position within target location (0-based index)"),
+    includeSubtasks: z.boolean().optional().describe("Whether to move all subtasks with the parent task (default: true)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "moveTask", args });
+    return asJsonText(result);
+});
+server.tool("validateTaskMove", "Validate task movement before execution, checking for constraints and relationship integrity", {
+    taskId: z.string().describe("Task UUID to validate for movement"),
+    targetProjectId: z.string().optional().describe("Target project UUID (omit for inbox)"),
+    parentTaskId: z.string().optional().describe("Parent task UUID for subtask relationship (omit for project root level)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "validateTaskMove", args });
+    return asJsonText(result);
+});
+server.tool("getTaskRelationships", "Get detailed information about all relationships of a specific task (children, dependencies, etc.)", {
+    taskId: z.string().describe("Task UUID to get relationship information for")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getTaskRelationships", args });
+    return asJsonText(result);
+});
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 server.tool("getProjectGroupType", "Get the group type (parallel/sequential) for a project's tasks", {
     projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),

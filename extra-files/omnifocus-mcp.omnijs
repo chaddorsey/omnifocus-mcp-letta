@@ -4037,6 +4037,339 @@
       }))
     };
   };
+  
+  // ===== TASK MOVEMENT METHODS (Task 4-6) =====
+  
+  lib.moveTask = params => {
+    const startTime = Date.now();
+    
+    if (!params.taskId || typeof params.taskId !== 'string') {
+      throw new Error("Task ID is required and must be a string");
+    }
+    
+    const taskId = params.taskId;
+    const targetProjectId = params.targetProjectId; // null for inbox
+    const parentTaskId = params.parentTaskId; // null for project root level
+    const position = params.position; // number for position within target
+    const includeSubtasks = params.includeSubtasks !== false; // default to true
+    
+    try {
+      // Find the task to move
+      const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}`);
+      }
+      
+      // Store original task information
+      const originalTaskInfo = {
+        id: bareId(task.id),
+        name: task.name,
+        containingProject: task.containingProject ? bareId(task.containingProject.id) : null,
+        parentTask: task.parent ? bareId(task.parent.id) : null,
+        position: task.parent ? Array.from(task.parent.children).indexOf(task) : 
+                  task.containingProject ? Array.from(task.containingProject.tasks).indexOf(task) : -1,
+        subtaskCount: task.children.length
+      };
+      
+      console.log(`[INFO] moveTask: Moving task "${task.name}" from ${originalTaskInfo.containingProject || 'inbox'} to ${targetProjectId || 'inbox'}`);
+      console.log(`[INFO] moveTask: Task has ${task.children.length} direct children, includeSubtasks=${includeSubtasks}`);
+      
+      // Store original task group properties if it has children
+      let originalGroupType = null;
+      if (task.children.length > 0) {
+        try {
+          originalGroupType = task.sequential;
+          console.log(`[INFO] moveTask: Original task group type: ${originalGroupType ? 'sequential' : 'parallel'}`);
+        } catch (e) {
+          console.log(`[INFO] moveTask: Could not determine original group type: ${e.message}`);
+        }
+      }
+      
+      let insertionLocation = null;
+      
+      // Determine target insertion location
+      if (targetProjectId) {
+        // Move to specific project
+        const targetProject = flattenedProjects.find(p => bareId(p.id) === targetProjectId);
+        if (!targetProject) {
+          throw new Error(`Target project not found: ${targetProjectId}`);
+        }
+        
+        if (parentTaskId) {
+          // Move as subtask of specific parent task
+          const parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+          if (!parentTask) {
+            throw new Error(`Parent task not found: ${parentTaskId}`);
+          }
+          
+          // Verify parent task is in target project
+          if (parentTask.containingProject !== targetProject) {
+            throw new Error(`Parent task is not in target project`);
+          }
+          
+          if (typeof position === 'number') {
+            // Position within parent task's children
+            const siblings = Array.from(parentTask.children);
+            if (position >= 0 && position < siblings.length) {
+              insertionLocation = siblings[position].before;
+            } else if (position >= siblings.length) {
+              insertionLocation = parentTask.ending;
+            } else {
+              throw new Error(`Invalid position ${position}. Must be between 0 and ${siblings.length}`);
+            }
+          } else {
+            // Default to end of parent task
+            insertionLocation = parentTask.ending;
+          }
+        } else {
+          // Move to project root level
+          if (typeof position === 'number') {
+            // Position within project's root tasks
+            const projectTasks = Array.from(targetProject.tasks);
+            if (position >= 0 && position < projectTasks.length) {
+              insertionLocation = projectTasks[position].before;
+            } else if (position >= projectTasks.length) {
+              insertionLocation = targetProject.ending;
+            } else {
+              throw new Error(`Invalid position ${position}. Must be between 0 and ${projectTasks.length}`);
+            }
+          } else {
+            // Default to end of project
+            insertionLocation = targetProject.ending;
+          }
+        }
+      } else {
+        // Move to inbox
+        if (typeof position === 'number') {
+          // Position within inbox
+          const inboxTasks = Array.from(inbox);
+          if (position >= 0 && position < inboxTasks.length) {
+            insertionLocation = inboxTasks[position].before;
+          } else if (position >= inboxTasks.length) {
+            insertionLocation = inbox.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${inboxTasks.length}`);
+          }
+        } else {
+          // Default to end of inbox
+          insertionLocation = inbox.ending;
+        }
+      }
+      
+      // Handle task movement with proper hierarchy preservation
+      if (includeSubtasks || task.children.length === 0) {
+        // Move the parent task only - children will automatically follow and maintain hierarchy
+        moveTasks([task], insertionLocation);
+      } else {
+        // includeSubtasks is false and task has children
+        // We need to handle the children first before moving the parent
+        const children = Array.from(task.children);
+        
+        if (children.length > 0) {
+          // Move children to the target location first (they'll become siblings of the parent)
+          moveTasks(children, insertionLocation);
+        }
+        
+        // Then move the parent task
+        moveTasks([task], insertionLocation);
+      }
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('task', taskId);
+      if (originalTaskInfo.containingProject) {
+        invalidateOrganizationalCache('project', originalTaskInfo.containingProject);
+      }
+      if (targetProjectId) {
+        invalidateOrganizationalCache('project', targetProjectId);
+      }
+      invalidateOrganizationalCache('global', null); // Global cache clear for task move
+      
+      // Get updated task information
+      const updatedTask = flattenedTasks.find(t => bareId(t.id) === taskId);
+      
+      // Restore task group type if it had children and we preserved the hierarchy
+      if (originalGroupType !== null && includeSubtasks && updatedTask.children.length > 0) {
+        try {
+          updatedTask.sequential = originalGroupType;
+          console.log(`[INFO] moveTask: Restored task group type to ${originalGroupType ? 'sequential' : 'parallel'}`);
+        } catch (e) {
+          console.log(`[WARNING] moveTask: Could not restore task group type: ${e.message}`);
+        }
+      }
+      
+      const result = {
+        taskId: bareId(updatedTask.id),
+        taskName: updatedTask.name,
+        moved: true,
+        originalLocation: originalTaskInfo,
+        newLocation: {
+          containingProject: updatedTask.containingProject ? bareId(updatedTask.containingProject.id) : null,
+          projectName: updatedTask.containingProject ? updatedTask.containingProject.name : null,
+          parentTask: updatedTask.parent ? bareId(updatedTask.parent.id) : null,
+          parentTaskName: updatedTask.parent ? updatedTask.parent.name : null,
+          position: updatedTask.parent ? Array.from(updatedTask.parent.children).indexOf(updatedTask) : 
+                    updatedTask.containingProject ? Array.from(updatedTask.containingProject.tasks).indexOf(updatedTask) : -1
+        },
+        tasksMovedCount: includeSubtasks ? 1 + task.flattenedChildren.length : 1,
+        includeSubtasks: includeSubtasks,
+        preservedRelationships: true
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('moveTask', startTime, false);
+      console.log(`[TIMING] moveTask completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] moveTask failed: ${error.message}`);
+      throw new Error(`Failed to move task: ${error.message}`);
+    }
+  };
+  
+  lib.validateTaskMove = params => {
+    const taskId = params.taskId;
+    const targetProjectId = params.targetProjectId;
+    const parentTaskId = params.parentTaskId;
+    
+    if (!taskId || typeof taskId !== 'string') {
+      return { valid: false, error: "Task ID is required and must be a string" };
+    }
+    
+    // Check if task exists
+    const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+    if (!task) {
+      return { valid: false, error: `Task not found: ${taskId}` };
+    }
+    
+    // Check if target project exists (if specified)
+    if (targetProjectId) {
+      const targetProject = flattenedProjects.find(p => bareId(p.id) === targetProjectId);
+      if (!targetProject) {
+        return { valid: false, error: `Target project not found: ${targetProjectId}` };
+      }
+      
+      // Check if parent task exists and is in target project (if specified)
+      if (parentTaskId) {
+        const parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+        if (!parentTask) {
+          return { valid: false, error: `Parent task not found: ${parentTaskId}` };
+        }
+        
+        if (parentTask.containingProject !== targetProject) {
+          return { valid: false, error: "Parent task is not in target project" };
+        }
+        
+        // Check for circular relationships (task cannot be moved under its own descendant)
+        if (Array.from(task.flattenedChildren).some(child => bareId(child.id) === parentTaskId)) {
+          return { valid: false, error: "Cannot move task under its own descendant - would create circular relationship" };
+        }
+      }
+    }
+    
+    // Check if move would be redundant
+    const currentProject = task.containingProject ? bareId(task.containingProject.id) : null;
+    const currentParent = task.parent ? bareId(task.parent.id) : null;
+    
+    if (currentProject === targetProjectId && currentParent === parentTaskId) {
+      return { valid: false, error: "Task is already in the target location" };
+    }
+    
+    // Gather information about potential impact
+    const warnings = [];
+    const subtaskCount = task.children.length;
+    
+    if (subtaskCount > 0) {
+      warnings.push(`Task has ${subtaskCount} subtask(s) that will also be moved`);
+    }
+    
+    const dependencies = task.dependsOn.length + task.dependedUponBy.length;
+    if (dependencies > 0) {
+      warnings.push(`Task has ${dependencies} dependency relationship(s) that will be preserved`);
+    }
+    
+    return {
+      valid: true,
+      taskName: task.name,
+      currentLocation: {
+        projectId: currentProject,
+        projectName: task.containingProject ? task.containingProject.name : "Inbox",
+        parentTaskId: currentParent,
+        parentTaskName: task.parent ? task.parent.name : null
+      },
+      targetLocation: {
+        projectId: targetProjectId || null,
+        projectName: targetProjectId ? 
+          flattenedProjects.find(p => bareId(p.id) === targetProjectId).name : "Inbox",
+        parentTaskId: parentTaskId || null,
+        parentTaskName: parentTaskId ? 
+          flattenedTasks.find(t => bareId(t.id) === parentTaskId).name : null
+      },
+      subtaskCount: subtaskCount,
+      dependencyCount: dependencies,
+      warnings: warnings.length > 0 ? warnings : undefined
+    };
+  };
+  
+  lib.getTaskRelationships = params => {
+    const taskId = params.taskId;
+    
+    if (!taskId) {
+      throw new Error("taskId parameter is required");
+    }
+    
+    const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    
+    const directChildren = Array.from(task.children);
+    const allDescendants = Array.from(task.flattenedChildren);
+    const dependencies = Array.from(task.dependsOn);
+    const dependents = Array.from(task.dependedUponBy);
+    
+    return {
+      taskId: bareId(task.id),
+      taskName: task.name,
+      containingProject: task.containingProject ? {
+        id: bareId(task.containingProject.id),
+        name: task.containingProject.name
+      } : null,
+      parentTask: task.parent ? {
+        id: bareId(task.parent.id),
+        name: task.parent.name
+      } : null,
+      directChildren: directChildren.map(child => ({
+        id: bareId(child.id),
+        name: child.name,
+        completed: child.completed
+      })),
+      allDescendants: allDescendants.map(descendant => ({
+        id: bareId(descendant.id),
+        name: descendant.name,
+        completed: descendant.completed,
+        depth: Array.from(descendant.ancestors()).length - Array.from(task.ancestors()).length - 1
+      })),
+      dependencies: dependencies.map(dep => ({
+        id: bareId(dep.id),
+        name: dep.name,
+        completed: dep.completed,
+        containingProject: dep.containingProject ? dep.containingProject.name : "Inbox"
+      })),
+      dependents: dependents.map(dependent => ({
+        id: bareId(dependent.id),
+        name: dependent.name,
+        completed: dependent.completed,
+        containingProject: dependent.containingProject ? dependent.containingProject.name : "Inbox"
+      })),
+      relationshipCounts: {
+        directChildren: directChildren.length,
+        allDescendants: allDescendants.length,
+        dependencies: dependencies.length,
+        dependents: dependents.length
+      }
+    };
+  };
 
   lib.request = raw => {
     let msg;
