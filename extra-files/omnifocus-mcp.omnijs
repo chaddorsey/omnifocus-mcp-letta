@@ -5667,6 +5667,1066 @@
     }
   };
 
+  // ============ HIERARCHY VALIDATION SYSTEM (Task 4-9) ============
+
+  lib.validateHierarchyIntegrity = params => {
+    const startTime = Date.now();
+    const rootId = params.rootId || null;
+    const includeRepairSuggestions = params.includeRepairSuggestions !== undefined ? params.includeRepairSuggestions : true;
+    const validationLevel = params.validationLevel || 'comprehensive'; // 'basic', 'standard', 'comprehensive'
+    
+    try {
+      console.log(`[INFO] Starting hierarchy integrity validation (level: ${validationLevel})`);
+      
+      const validationResult = {
+        valid: true,
+        overallHealth: 'healthy',
+        validationLevel: validationLevel,
+        scope: rootId ? 'specific hierarchy' : 'all hierarchies',
+        rootTaskId: rootId,
+        validationSummary: {
+          totalTasksValidated: 0,
+          totalProjectsValidated: 0,
+          errorsFound: 0,
+          warningsFound: 0,
+          suggestionsFound: 0
+        },
+        errors: [],
+        warnings: [],
+        suggestions: [],
+        hierarchyMetrics: {
+          maxDepth: 0,
+          averageDepth: 0,
+          taskCount: 0,
+          parentTaskCount: 0,
+          leafTaskCount: 0
+        }
+      };
+
+      // Determine scope of validation
+      let tasksToValidate = [];
+      if (rootId) {
+        const rootTask = flattenedTasks.find(t => bareId(t.id) === rootId);
+        if (!rootTask) {
+          throw new Error(`Root task not found: ${rootId}`);
+        }
+        
+        // Gather all tasks in the hierarchy
+        const gatherHierarchy = (task) => {
+          tasksToValidate.push(task);
+          for (const child of task.children) {
+            gatherHierarchy(child);
+          }
+        };
+        gatherHierarchy(rootTask);
+      } else {
+        tasksToValidate = flattenedTasks;
+      }
+
+      validationResult.validationSummary.totalTasksValidated = tasksToValidate.length;
+      validationResult.validationSummary.totalProjectsValidated = flattenedProjects.length;
+
+      // Core validation checks
+      performBasicValidation(tasksToValidate, validationResult);
+      
+      if (validationLevel === 'standard' || validationLevel === 'comprehensive') {
+        performStandardValidation(tasksToValidate, validationResult);
+      }
+      
+      if (validationLevel === 'comprehensive') {
+        performComprehensiveValidation(tasksToValidate, validationResult);
+      }
+
+      // Calculate hierarchy metrics
+      calculateHierarchyMetrics(tasksToValidate, validationResult);
+
+      // Determine overall health
+      if (validationResult.errors.length > 0) {
+        validationResult.valid = false;
+        validationResult.overallHealth = 'critical';
+      } else if (validationResult.warnings.length > 3) {
+        validationResult.overallHealth = 'degraded';
+      } else if (validationResult.warnings.length > 0) {
+        validationResult.overallHealth = 'minor_issues';
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('validateHierarchyIntegrity', startTime, false);
+      console.log(`[TIMING] validateHierarchyIntegrity completed in ${processingTime}ms`);
+
+      return validationResult;
+      
+    } catch (error) {
+      console.log(`[ERROR] validateHierarchyIntegrity failed: ${error.message}`);
+      throw new Error(`Failed to validate hierarchy integrity: ${error.message}`);
+    }
+
+    // Helper function for basic validation checks
+    function performBasicValidation(tasks, result) {
+      for (const task of tasks) {
+        // Check for circular dependencies
+        if (hasCircularDependency(task)) {
+          result.errors.push({
+            type: 'circular_dependency',
+            severity: 'critical',
+            taskId: bareId(task.id),
+            taskName: task.name,
+            message: `Task is part of a circular dependency chain`,
+            repairSuggestion: includeRepairSuggestions ? 'Move task to break circular chain' : null
+          });
+        }
+
+        // Check parent-child relationship validity
+        if (task.parent) {
+          const parent = task.parent;
+          if (parent.completed && !task.completed) {
+            result.warnings.push({
+              type: 'active_task_under_completed_parent',
+              severity: 'medium',
+              taskId: bareId(task.id),
+              taskName: task.name,
+              parentId: bareId(parent.id),
+              parentName: parent.name,
+              message: `Active task under completed parent "${parent.name}"`,
+              repairSuggestion: includeRepairSuggestions ? 'Move task or mark as completed' : null
+            });
+          }
+
+          if (parent.dropDate && !task.dropDate) {
+            result.warnings.push({
+              type: 'active_task_under_dropped_parent',
+              severity: 'medium',
+              taskId: bareId(task.id),
+              taskName: task.name,
+              parentId: bareId(parent.id),
+              parentName: parent.name,
+              message: `Active task under dropped parent "${parent.name}"`,
+              repairSuggestion: includeRepairSuggestions ? 'Move task or mark as dropped' : null
+            });
+          }
+        }
+
+        // Check project containment
+        if (!task.containingProject && !task.parent) {
+          result.warnings.push({
+            type: 'orphaned_task',
+            severity: 'low',
+            taskId: bareId(task.id),
+            taskName: task.name,
+            message: `Task has no containing project or parent task`,
+            repairSuggestion: includeRepairSuggestions ? 'Assign to project or move under parent task' : null
+          });
+        }
+      }
+    }
+
+    // Helper function for standard validation checks
+    function performStandardValidation(tasks, result) {
+      // Check for excessive hierarchy depth
+      for (const task of tasks) {
+        const depth = calculateTaskDepth(task);
+        if (depth > 10) {
+          result.warnings.push({
+            type: 'excessive_hierarchy_depth',
+            severity: 'medium',
+            taskId: bareId(task.id),
+            taskName: task.name,
+            depth: depth,
+            message: `Task hierarchy depth (${depth}) exceeds recommended maximum (10)`,
+            repairSuggestion: includeRepairSuggestions ? 'Consider flattening deep hierarchies' : null
+          });
+        }
+      }
+
+      // Check for tasks with many children
+      for (const task of tasks) {
+        if (task.children.length > 20) {
+          result.suggestions.push({
+            type: 'too_many_children',
+            severity: 'low',
+            taskId: bareId(task.id),
+            taskName: task.name,
+            childCount: task.children.length,
+            message: `Task has ${task.children.length} direct children (consider grouping)`,
+            repairSuggestion: includeRepairSuggestions ? 'Group related subtasks under intermediate parent tasks' : null
+          });
+        }
+      }
+    }
+
+    // Helper function for comprehensive validation checks
+    function performComprehensiveValidation(tasks, result) {
+      // Check for inconsistent completion states
+      for (const task of tasks) {
+        if (task.children.length > 0) {
+          const completedChildren = task.children.filter(child => child.completed).length;
+          const totalChildren = task.children.length;
+          
+          if (completedChildren === totalChildren && !task.completed && !task.completedByChildren) {
+            result.suggestions.push({
+              type: 'should_be_completed',
+              severity: 'low',
+              taskId: bareId(task.id),
+              taskName: task.name,
+              message: `All subtasks completed but parent task remains incomplete`,
+              repairSuggestion: includeRepairSuggestions ? 'Mark parent task as completed or enable completedByChildren' : null
+            });
+          }
+
+          if (task.completed && completedChildren < totalChildren) {
+            result.warnings.push({
+              type: 'completed_parent_with_active_children',
+              severity: 'medium',
+              taskId: bareId(task.id),
+              taskName: task.name,
+              activeChildren: totalChildren - completedChildren,
+              message: `Completed parent has ${totalChildren - completedChildren} active subtasks`,
+              repairSuggestion: includeRepairSuggestions ? 'Complete all subtasks or mark parent as incomplete' : null
+            });
+          }
+        }
+      }
+
+      // Check for naming consistency issues
+      const taskNameMap = new Map();
+      for (const task of tasks) {
+        const name = task.name.toLowerCase().trim();
+        if (taskNameMap.has(name)) {
+          const existing = taskNameMap.get(name);
+          result.suggestions.push({
+            type: 'duplicate_task_names',
+            severity: 'low',
+            taskId: bareId(task.id),
+            taskName: task.name,
+            duplicateId: bareId(existing.id),
+            duplicateName: existing.name,
+            message: `Duplicate task name found: "${task.name}"`,
+            repairSuggestion: includeRepairSuggestions ? 'Differentiate task names for clarity' : null
+          });
+        } else {
+          taskNameMap.set(name, task);
+        }
+      }
+    }
+
+    // Helper function to detect circular dependencies
+    function hasCircularDependency(task) {
+      const visited = new Set();
+      const recursionStack = new Set();
+      
+      function dfsCheck(currentTask) {
+        const taskId = bareId(currentTask.id);
+        
+        if (recursionStack.has(taskId)) {
+          return true; // Circular dependency found
+        }
+        
+        if (visited.has(taskId)) {
+          return false; // Already processed
+        }
+        
+        visited.add(taskId);
+        recursionStack.add(taskId);
+        
+        // Check parent
+        if (currentTask.parent) {
+          if (dfsCheck(currentTask.parent)) {
+            return true;
+          }
+        }
+        
+        recursionStack.delete(taskId);
+        return false;
+      }
+      
+      return dfsCheck(task);
+    }
+
+    // Helper function to calculate hierarchy metrics
+    function calculateHierarchyMetrics(tasks, result) {
+      let totalDepth = 0;
+      let maxDepth = 0;
+      let parentTaskCount = 0;
+      let leafTaskCount = 0;
+
+      for (const task of tasks) {
+        const depth = calculateTaskDepth(task);
+        totalDepth += depth;
+        maxDepth = Math.max(maxDepth, depth);
+
+        if (task.children.length > 0) {
+          parentTaskCount++;
+        } else {
+          leafTaskCount++;
+        }
+      }
+
+      result.hierarchyMetrics = {
+        maxDepth: maxDepth,
+        averageDepth: tasks.length > 0 ? Math.round((totalDepth / tasks.length) * 100) / 100 : 0,
+        taskCount: tasks.length,
+        parentTaskCount: parentTaskCount,
+        leafTaskCount: leafTaskCount
+      };
+    }
+  };
+
+  lib.validateOperation = params => {
+    const startTime = Date.now();
+    const operation = params.operation;
+    
+    if (!operation || typeof operation !== 'object') {
+      throw new Error("operation parameter is required and must be an object");
+    }
+    
+    try {
+      console.log(`[INFO] Validating operation: ${operation.type}`);
+      
+      const validationResult = {
+        valid: false,
+        operation: operation,
+        operationType: operation.type,
+        canProceed: false,
+        riskLevel: 'unknown',
+        preChecks: {
+          passed: 0,
+          failed: 0,
+          warnings: 0
+        },
+        errors: [],
+        warnings: [],
+        recommendations: [],
+        estimatedImpact: {
+          tasksAffected: 0,
+          hierarchyLevelsChanged: 0,
+          projectsAffected: 0,
+          riskFactors: []
+        }
+      };
+
+      // Route to specific validation based on operation type
+      switch (operation.type) {
+        case 'move':
+          validateMoveOperation(operation, validationResult);
+          break;
+        case 'moveBranch':
+          validateMoveBranchOperation(operation, validationResult);
+          break;
+        case 'createSubtask':
+          validateCreateSubtaskOperation(operation, validationResult);
+          break;
+        case 'flatten':
+          validateFlattenOperation(operation, validationResult);
+          break;
+        case 'nest':
+          validateNestOperation(operation, validationResult);
+          break;
+        default:
+          validationResult.errors.push({
+            type: 'unknown_operation',
+            message: `Unknown operation type: ${operation.type}`,
+            severity: 'critical'
+          });
+      }
+
+      // Determine overall validation result
+      validationResult.valid = validationResult.errors.length === 0;
+      validationResult.canProceed = validationResult.valid && validationResult.warnings.length < 5;
+
+      // Assess risk level
+      if (validationResult.errors.length > 0) {
+        validationResult.riskLevel = 'high';
+      } else if (validationResult.warnings.length > 2) {
+        validationResult.riskLevel = 'medium';
+      } else if (validationResult.warnings.length > 0) {
+        validationResult.riskLevel = 'low';
+      } else {
+        validationResult.riskLevel = 'minimal';
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('validateOperation', startTime, false);
+      console.log(`[TIMING] validateOperation completed in ${processingTime}ms`);
+
+      return validationResult;
+      
+    } catch (error) {
+      console.log(`[ERROR] validateOperation failed: ${error.message}`);
+      throw new Error(`Failed to validate operation: ${error.message}`);
+    }
+
+    // Operation-specific validation functions
+    function validateMoveOperation(op, result) {
+      // Check task exists
+      if (!op.taskId) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'taskId is required for move operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      const task = flattenedTasks.find(t => bareId(t.id) === op.taskId);
+      if (!task) {
+        result.errors.push({
+          type: 'task_not_found',
+          message: `Task not found: ${op.taskId}`,
+          severity: 'critical'
+        });
+        return;
+      }
+
+      result.estimatedImpact.tasksAffected = 1;
+      result.preChecks.passed++;
+
+      // Check target validity
+      if (op.newParentId) {
+        const newParent = flattenedTasks.find(t => bareId(t.id) === op.newParentId);
+        if (!newParent) {
+          result.errors.push({
+            type: 'target_not_found',
+            message: `Target parent not found: ${op.newParentId}`,
+            severity: 'critical'
+          });
+          return;
+        }
+
+        // Check for circular dependency
+        if (wouldCreateCircularDependency(task, newParent)) {
+          result.errors.push({
+            type: 'circular_dependency',
+            message: `Moving task would create circular dependency`,
+            severity: 'critical'
+          });
+          return;
+        }
+
+        // Check parent state
+        if (newParent.completed) {
+          result.warnings.push({
+            type: 'target_completed',
+            message: `Target parent "${newParent.name}" is completed`,
+            severity: 'medium'
+          });
+        }
+
+        if (newParent.dropDate) {
+          result.warnings.push({
+            type: 'target_dropped',
+            message: `Target parent "${newParent.name}" is dropped`,
+            severity: 'medium'
+          });
+        }
+      }
+
+      // Check if moving between projects
+      if (op.targetProjectId && task.containingProject && 
+          bareId(task.containingProject.id) !== op.targetProjectId) {
+        result.estimatedImpact.projectsAffected = 2;
+        result.estimatedImpact.riskFactors.push('cross_project_move');
+      }
+    }
+
+    function validateMoveBranchOperation(op, result) {
+      if (!op.taskId) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'taskId is required for moveBranch operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      const task = flattenedTasks.find(t => bareId(t.id) === op.taskId);
+      if (!task) {
+        result.errors.push({
+          type: 'task_not_found',
+          message: `Task not found: ${op.taskId}`,
+          severity: 'critical'
+        });
+        return;
+      }
+
+      // Count branch size
+      const branchSize = countTaskBranch(task);
+      result.estimatedImpact.tasksAffected = branchSize;
+
+      if (branchSize > 50) {
+        result.warnings.push({
+          type: 'large_branch',
+          message: `Moving large branch (${branchSize} tasks) - consider smaller operations`,
+          severity: 'medium'
+        });
+        result.estimatedImpact.riskFactors.push('large_operation');
+      }
+
+      // Validate target if specified
+      if (op.newParentId) {
+        const newParent = flattenedTasks.find(t => bareId(t.id) === op.newParentId);
+        if (!newParent) {
+          result.errors.push({
+            type: 'target_not_found',
+            message: `Target parent not found: ${op.newParentId}`,
+            severity: 'critical'
+          });
+          return;
+        }
+
+        // Check for circular dependency (branch contains new parent)
+        if (branchContainsTask(task, newParent)) {
+          result.errors.push({
+            type: 'circular_dependency',
+            message: `Cannot move branch - target parent is within the branch`,
+            severity: 'critical'
+          });
+          return;
+        }
+      }
+    }
+
+    function validateCreateSubtaskOperation(op, result) {
+      if (!op.parentTaskId) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'parentTaskId is required for createSubtask operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      if (!op.name) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'name is required for createSubtask operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      const parentTask = flattenedTasks.find(t => bareId(t.id) === op.parentTaskId);
+      if (!parentTask) {
+        result.errors.push({
+          type: 'parent_not_found',
+          message: `Parent task not found: ${op.parentTaskId}`,
+          severity: 'critical'
+        });
+        return;
+      }
+
+      result.estimatedImpact.tasksAffected = 1;
+
+      // Check parent state
+      if (parentTask.completed) {
+        result.warnings.push({
+          type: 'parent_completed',
+          message: `Parent task "${parentTask.name}" is completed`,
+          severity: 'medium'
+        });
+      }
+
+      if (parentTask.dropDate) {
+        result.warnings.push({
+          type: 'parent_dropped',
+          message: `Parent task "${parentTask.name}" is dropped`,
+          severity: 'medium'
+        });
+      }
+
+      // Check depth
+      const parentDepth = calculateTaskDepth(parentTask);
+      if (parentDepth >= 10) {
+        result.warnings.push({
+          type: 'excessive_depth',
+          message: `Creating subtask at depth ${parentDepth + 1} (exceeds recommended maximum)`,
+          severity: 'low'
+        });
+      }
+
+      // Check sibling count
+      if (parentTask.children.length >= 20) {
+        result.warnings.push({
+          type: 'many_siblings',
+          message: `Parent already has ${parentTask.children.length} children`,
+          severity: 'low'
+        });
+      }
+    }
+
+    function validateFlattenOperation(op, result) {
+      if (!op.rootTaskId) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'rootTaskId is required for flatten operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      const rootTask = flattenedTasks.find(t => bareId(t.id) === op.rootTaskId);
+      if (!rootTask) {
+        result.errors.push({
+          type: 'root_not_found',
+          message: `Root task not found: ${op.rootTaskId}`,
+          severity: 'critical'
+        });
+        return;
+      }
+
+      // Count descendants
+      const descendantCount = countTaskDescendants(rootTask);
+      result.estimatedImpact.tasksAffected = descendantCount;
+
+      if (descendantCount === 0) {
+        result.warnings.push({
+          type: 'no_descendants',
+          message: `Root task has no descendants to flatten`,
+          severity: 'low'
+        });
+      }
+
+      if (descendantCount > 100) {
+        result.warnings.push({
+          type: 'large_flatten',
+          message: `Flattening large hierarchy (${descendantCount} tasks)`,
+          severity: 'medium'
+        });
+        result.estimatedImpact.riskFactors.push('large_operation');
+      }
+    }
+
+    function validateNestOperation(op, result) {
+      if (!op.taskIds || !Array.isArray(op.taskIds)) {
+        result.errors.push({
+          type: 'missing_parameter',
+          message: 'taskIds array is required for nest operation',
+          severity: 'critical'
+        });
+        return;
+      }
+
+      result.estimatedImpact.tasksAffected = op.taskIds.length;
+
+      // Validate all tasks exist
+      for (const taskId of op.taskIds) {
+        const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+        if (!task) {
+          result.errors.push({
+            type: 'task_not_found',
+            message: `Task not found in nest operation: ${taskId}`,
+            severity: 'critical'
+          });
+        }
+      }
+
+      if (op.taskIds.length > 50) {
+        result.warnings.push({
+          type: 'large_nest',
+          message: `Nesting operation involves ${op.taskIds.length} tasks`,
+          severity: 'medium'
+        });
+      }
+    }
+
+    // Helper functions
+    function wouldCreateCircularDependency(task, newParent) {
+      let current = newParent;
+      while (current) {
+        if (bareId(current.id) === bareId(task.id)) {
+          return true;
+        }
+        current = current.parent;
+      }
+      return false;
+    }
+
+    function countTaskBranch(task) {
+      let count = 1;
+      for (const child of task.children) {
+        count += countTaskBranch(child);
+      }
+      return count;
+    }
+
+    function branchContainsTask(branchRoot, targetTask) {
+      if (bareId(branchRoot.id) === bareId(targetTask.id)) {
+        return true;
+      }
+      for (const child of branchRoot.children) {
+        if (branchContainsTask(child, targetTask)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function countTaskDescendants(task) {
+      let count = 0;
+      for (const child of task.children) {
+        count++;
+        count += countTaskDescendants(child);
+      }
+      return count;
+    }
+  };
+
+  lib.getValidationErrors = params => {
+    const startTime = Date.now();
+    const hierarchyIds = params.hierarchyIds || [];
+    const errorTypes = params.errorTypes || null; // null = all types
+    const severity = params.severity || null; // null = all severities
+    const includeWarnings = params.includeWarnings !== undefined ? params.includeWarnings : true;
+    
+    try {
+      console.log(`[INFO] Getting validation errors for ${hierarchyIds.length || 'all'} hierarchies`);
+      
+      const errorReport = {
+        scope: hierarchyIds.length > 0 ? 'specific hierarchies' : 'all hierarchies',
+        hierarchyIds: hierarchyIds,
+        filters: {
+          errorTypes: errorTypes,
+          severity: severity,
+          includeWarnings: includeWarnings
+        },
+        summary: {
+          totalErrors: 0,
+          totalWarnings: 0,
+          criticalErrors: 0,
+          hierarchiesWithIssues: 0
+        },
+        errorsByHierarchy: [],
+        errorsByType: {},
+        recommendations: []
+      };
+
+      // Determine which hierarchies to check
+      let hierarchiesToCheck = [];
+      if (hierarchyIds.length > 0) {
+        for (const hierarchyId of hierarchyIds) {
+          const rootTask = flattenedTasks.find(t => bareId(t.id) === hierarchyId);
+          if (rootTask) {
+            hierarchiesToCheck.push(rootTask);
+          }
+        }
+      } else {
+        // Check all root-level tasks and orphaned tasks
+        hierarchiesToCheck = flattenedTasks.filter(t => !t.parent);
+      }
+
+      // Validate each hierarchy
+      for (const rootTask of hierarchiesToCheck) {
+        const hierarchyValidation = lib.validateHierarchyIntegrity({
+          rootId: bareId(rootTask.id),
+          includeRepairSuggestions: true,
+          validationLevel: 'comprehensive'
+        });
+
+        if (hierarchyValidation.errors.length > 0 || 
+            (includeWarnings && hierarchyValidation.warnings.length > 0)) {
+          
+          const hierarchyErrors = {
+            hierarchyId: bareId(rootTask.id),
+            hierarchyName: rootTask.name,
+            errors: filterIssues(hierarchyValidation.errors, errorTypes, severity),
+            warnings: includeWarnings ? filterIssues(hierarchyValidation.warnings, errorTypes, severity) : [],
+            overallHealth: hierarchyValidation.overallHealth
+          };
+
+          errorReport.errorsByHierarchy.push(hierarchyErrors);
+          errorReport.summary.hierarchiesWithIssues++;
+          errorReport.summary.totalErrors += hierarchyErrors.errors.length;
+          errorReport.summary.totalWarnings += hierarchyErrors.warnings.length;
+          errorReport.summary.criticalErrors += hierarchyErrors.errors.filter(e => e.severity === 'critical').length;
+        }
+
+        // Aggregate errors by type
+        for (const error of hierarchyValidation.errors) {
+          if (!errorReport.errorsByType[error.type]) {
+            errorReport.errorsByType[error.type] = {
+              type: error.type,
+              count: 0,
+              severity: error.severity,
+              description: error.message.split(':')[0], // Get general description
+              instances: []
+            };
+          }
+          errorReport.errorsByType[error.type].count++;
+          errorReport.errorsByType[error.type].instances.push({
+            hierarchyId: bareId(rootTask.id),
+            taskId: error.taskId,
+            taskName: error.taskName
+          });
+        }
+      }
+
+      // Generate recommendations based on error patterns
+      generateRecommendations(errorReport);
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('getValidationErrors', startTime, false);
+      console.log(`[TIMING] getValidationErrors completed in ${processingTime}ms`);
+
+      return errorReport;
+      
+    } catch (error) {
+      console.log(`[ERROR] getValidationErrors failed: ${error.message}`);
+      throw new Error(`Failed to get validation errors: ${error.message}`);
+    }
+
+    function filterIssues(issues, types, severityFilter) {
+      return issues.filter(issue => {
+        if (types && !types.includes(issue.type)) return false;
+        if (severityFilter && issue.severity !== severityFilter) return false;
+        return true;
+      });
+    }
+
+    function generateRecommendations(report) {
+      // Analyze error patterns and suggest improvements
+      const errorTypes = Object.keys(report.errorsByType);
+      
+      if (errorTypes.includes('circular_dependency')) {
+        report.recommendations.push({
+          type: 'urgent',
+          title: 'Resolve Circular Dependencies',
+          description: 'Circular dependencies detected. These must be resolved immediately to prevent data corruption.',
+          action: 'Use moveTask operations to break circular chains'
+        });
+      }
+
+      if (errorTypes.includes('excessive_hierarchy_depth')) {
+        report.recommendations.push({
+          type: 'optimization',
+          title: 'Flatten Deep Hierarchies',
+          description: 'Some hierarchies exceed recommended depth limits.',
+          action: 'Use flattenTaskHierarchy to reduce complexity'
+        });
+      }
+
+      if (report.summary.totalWarnings > report.summary.totalErrors * 3) {
+        report.recommendations.push({
+          type: 'maintenance',
+          title: 'Regular Hierarchy Cleanup',
+          description: 'High warning count suggests need for regular hierarchy maintenance.',
+          action: 'Schedule periodic validation and cleanup operations'
+        });
+      }
+    }
+  };
+
+  lib.repairHierarchyIntegrity = params => {
+    const startTime = Date.now();
+    const hierarchyId = params.hierarchyId;
+    const repairTypes = params.repairTypes || ['all']; // 'all', 'critical', 'warnings', or specific types
+    const dryRun = params.dryRun !== undefined ? params.dryRun : true; // Safe default
+    const maxOperations = params.maxOperations || 50; // Safety limit
+    
+    if (!hierarchyId) {
+      throw new Error("hierarchyId parameter is required");
+    }
+    
+    try {
+      console.log(`[INFO] Starting hierarchy integrity repair (dry run: ${dryRun})`);
+      
+      const rootTask = flattenedTasks.find(t => bareId(t.id) === hierarchyId);
+      if (!rootTask) {
+        throw new Error(`Hierarchy root task not found: ${hierarchyId}`);
+      }
+
+      // First, validate the hierarchy to identify issues
+      const validation = lib.validateHierarchyIntegrity({
+        rootId: hierarchyId,
+        includeRepairSuggestions: true,
+        validationLevel: 'comprehensive'
+      });
+
+      const repairReport = {
+        hierarchyId: hierarchyId,
+        hierarchyName: rootTask.name,
+        dryRun: dryRun,
+        originalHealth: validation.overallHealth,
+        repairTypes: repairTypes,
+        maxOperations: maxOperations,
+        repairSummary: {
+          issuesFound: validation.errors.length + validation.warnings.length,
+          repairsAttempted: 0,
+          repairsSuccessful: 0,
+          repairsFailed: 0
+        },
+        repairOperations: [],
+        remainingIssues: [],
+        finalHealth: 'unknown'
+      };
+
+      // Collect issues to repair
+      const issuesToRepair = [];
+      
+      if (repairTypes.includes('all') || repairTypes.includes('critical')) {
+        issuesToRepair.push(...validation.errors);
+      }
+      
+      if (repairTypes.includes('all') || repairTypes.includes('warnings')) {
+        issuesToRepair.push(...validation.warnings);
+      } else {
+        // Add specific types
+        for (const type of repairTypes) {
+          if (type !== 'all' && type !== 'critical' && type !== 'warnings') {
+            issuesToRepair.push(...validation.errors.filter(e => e.type === type));
+            issuesToRepair.push(...validation.warnings.filter(w => w.type === type));
+          }
+        }
+      }
+
+      // Sort issues by severity (critical first)
+      issuesToRepair.sort((a, b) => {
+        const severityOrder = { critical: 0, medium: 1, low: 2 };
+        return severityOrder[a.severity] - severityOrder[b.severity];
+      });
+
+      // Attempt repairs
+      let operationsPerformed = 0;
+      for (const issue of issuesToRepair) {
+        if (operationsPerformed >= maxOperations) {
+          console.log(`[WARNING] Reached maximum repair operations limit (${maxOperations})`);
+          break;
+        }
+
+        const repairOperation = planRepairOperation(issue);
+        if (repairOperation) {
+          repairReport.repairOperations.push(repairOperation);
+          repairReport.repairSummary.repairsAttempted++;
+
+          if (!dryRun) {
+            try {
+              executeRepairOperation(repairOperation);
+              repairOperation.executed = true;
+              repairOperation.success = true;
+              repairReport.repairSummary.repairsSuccessful++;
+            } catch (error) {
+              repairOperation.executed = true;
+              repairOperation.success = false;
+              repairOperation.error = error.message;
+              repairReport.repairSummary.repairsFailed++;
+            }
+          } else {
+            repairOperation.executed = false;
+            repairOperation.success = null;
+          }
+
+          operationsPerformed++;
+        }
+      }
+
+      // Re-validate if repairs were actually executed
+      if (!dryRun && repairReport.repairSummary.repairsSuccessful > 0) {
+        invalidateOrganizationalCache('global', null);
+        const finalValidation = lib.validateHierarchyIntegrity({
+          rootId: hierarchyId,
+          includeRepairSuggestions: false,
+          validationLevel: 'comprehensive'
+        });
+        
+        repairReport.finalHealth = finalValidation.overallHealth;
+        repairReport.remainingIssues = finalValidation.errors.concat(finalValidation.warnings);
+      } else {
+        repairReport.finalHealth = validation.overallHealth;
+        repairReport.remainingIssues = issuesToRepair.filter(issue => 
+          !repairReport.repairOperations.some(op => op.issueId === issue.taskId && op.issueType === issue.type)
+        );
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('repairHierarchyIntegrity', startTime, false);
+      console.log(`[TIMING] repairHierarchyIntegrity completed in ${processingTime}ms`);
+
+      return repairReport;
+      
+    } catch (error) {
+      console.log(`[ERROR] repairHierarchyIntegrity failed: ${error.message}`);
+      throw new Error(`Failed to repair hierarchy integrity: ${error.message}`);
+    }
+
+    function planRepairOperation(issue) {
+      switch (issue.type) {
+        case 'circular_dependency':
+          return {
+            issueId: issue.taskId,
+            issueType: issue.type,
+            operation: 'moveTask',
+            description: `Move task "${issue.taskName}" to break circular dependency`,
+            parameters: {
+              taskId: issue.taskId,
+              targetProjectId: issue.taskId.split('-')[0], // Move to project root
+              parentTaskId: null
+            },
+            riskLevel: 'medium',
+            reversible: true
+          };
+
+        case 'orphaned_task':
+          return {
+            issueId: issue.taskId,
+            issueType: issue.type,
+            operation: 'moveTask',
+            description: `Move orphaned task "${issue.taskName}" to appropriate project`,
+            parameters: {
+              taskId: issue.taskId,
+              targetProjectId: document.inbox.project ? bareId(document.inbox.project.id) : null
+            },
+            riskLevel: 'low',
+            reversible: true
+          };
+
+        case 'active_task_under_completed_parent':
+          return {
+            issueId: issue.taskId,
+            issueType: issue.type,
+            operation: 'moveTask',
+            description: `Move active task "${issue.taskName}" from under completed parent`,
+            parameters: {
+              taskId: issue.taskId,
+              parentTaskId: null // Move to project level
+            },
+            riskLevel: 'low',
+            reversible: true
+          };
+
+        case 'completed_parent_with_active_children':
+          return {
+            issueId: issue.taskId,
+            issueType: issue.type,
+            operation: 'markIncomplete',
+            description: `Mark parent task "${issue.taskName}" as incomplete due to active children`,
+            parameters: {
+              taskId: issue.taskId
+            },
+            riskLevel: 'low',
+            reversible: true
+          };
+
+        default:
+          // For issues without automatic repair
+          return null;
+      }
+    }
+
+    function executeRepairOperation(operation) {
+      switch (operation.operation) {
+        case 'moveTask':
+          lib.moveTask(operation.parameters);
+          break;
+        case 'markIncomplete':
+          const task = flattenedTasks.find(t => bareId(t.id) === operation.parameters.taskId);
+          if (task) {
+            task.completed = false;
+          }
+          break;
+        default:
+          throw new Error(`Unknown repair operation: ${operation.operation}`);
+      }
+    }
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }

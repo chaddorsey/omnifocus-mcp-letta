@@ -874,7 +874,10 @@ server.tool(
         taskIds: z.array(z.string()).optional().describe("Task UUIDs array (for nest operations)"),
         hierarchyStructure: z.array(z.any()).optional().describe("Hierarchy structure (for nest operations)"),
         name: z.string().optional().describe("Task name (for createSubtask operations)"),
-        position: z.string().optional().describe("Position specification"),
+        position: z.union([
+          z.string(),
+          z.number().int().nonnegative()
+        ]).optional().describe("Position specification: string ('beginning', 'ending', 'before', 'after') or numeric index (0, 1, 2, ...)"),
         includeSubtasks: z.boolean().optional().describe("Include subtasks when moving (for move operations)"),
         properties: z.object({}).optional().describe("Task properties (for createSubtask operations)")
       })).describe("Array of hierarchy operations to execute"),
@@ -901,6 +904,74 @@ server.tool(
   },
   async (args) => {
     const result = await callOmniFocus({ command: "previewHierarchyOperation", args });
+    return asJsonText(result);
+  }
+);
+
+// ============ HIERARCHY VALIDATION SYSTEM TOOLS (Task 4-9) ============
+
+server.tool(
+  "validateHierarchyIntegrity",
+  "Validate hierarchy integrity and detect issues like circular dependencies, orphaned tasks, and invalid relationships",
+  {
+    rootId: z.string().optional().describe("UUID of specific hierarchy root to validate (omit to validate all hierarchies)"),
+    includeRepairSuggestions: z.boolean().optional().describe("Include repair suggestions for detected issues (default: true)"),
+    validationLevel: z.enum(['basic', 'standard', 'comprehensive']).optional().describe("Validation thoroughness level (default: comprehensive)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateHierarchyIntegrity", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateOperation",
+  "Validate a hierarchy operation before execution to prevent invalid operations and assess risk",
+  {
+    operation: z.object({
+      type: z.enum(['move', 'moveBranch', 'createSubtask', 'flatten', 'nest']).describe("Type of operation to validate"),
+      taskId: z.string().optional().describe("Task UUID (for move, moveBranch operations)"),
+      newParentId: z.string().optional().describe("New parent UUID (for move, moveBranch operations)"),
+      targetProjectId: z.string().optional().describe("Target project UUID (for move operations)"),
+      parentTaskId: z.string().optional().describe("Parent task UUID (for createSubtask operations)"),
+      name: z.string().optional().describe("Task name (for createSubtask operations)"),
+      rootTaskId: z.string().optional().describe("Root task UUID (for flatten operations)"),
+      taskIds: z.array(z.string()).optional().describe("Task UUIDs array (for nest operations)"),
+      hierarchyStructure: z.array(z.any()).optional().describe("Hierarchy structure (for nest operations)")
+    }).describe("Operation to validate")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateOperation", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "getValidationErrors",
+  "Get detailed validation errors and analysis for specific hierarchies or all hierarchies",
+  {
+    hierarchyIds: z.array(z.string()).optional().describe("Array of hierarchy root UUIDs to check (omit for all hierarchies)"),
+    errorTypes: z.array(z.string()).optional().describe("Filter by specific error types (omit for all types)"),
+    severity: z.enum(['critical', 'medium', 'low']).optional().describe("Filter by error severity (omit for all severities)"),
+    includeWarnings: z.boolean().optional().describe("Include warnings in results (default: true)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "getValidationErrors", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "repairHierarchyIntegrity",
+  "Automatically repair hierarchy integrity issues with safety controls and dry-run support",
+  {
+    hierarchyId: z.string().describe("UUID of hierarchy root to repair"),
+    repairTypes: z.array(z.enum(['all', 'critical', 'warnings', 'circular_dependency', 'orphaned_task', 'active_task_under_completed_parent', 'completed_parent_with_active_children'])).optional().describe("Types of repairs to attempt (default: ['all'])"),
+    dryRun: z.boolean().optional().describe("Preview repairs without executing them (default: true for safety)"),
+    maxOperations: z.number().int().positive().optional().describe("Maximum number of repair operations to attempt (default: 50)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "repairHierarchyIntegrity", args });
     return asJsonText(result);
   }
 );

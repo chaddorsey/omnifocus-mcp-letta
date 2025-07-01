@@ -16,7 +16,7 @@ This document lists all tasks associated with PBI 4.
 | 4-6 | [Implement task movement between projects](./4-6.md) | Done | Move tasks between projects while maintaining relationships |
 | 4-7 | [Implement subtask creation and management](./4-7.md) | Done | Create and manage parent-child task relationships |
 | 4-8 | [Implement task hierarchy operations](./4-8.md) | Done | Advanced task hierarchy manipulation and restructuring |
-| 4-9 | [Implement hierarchy validation system](./4-9.md) | Proposed | Validate hierarchy integrity and prevent invalid operations |
+| 4-9 | [Implement hierarchy validation system](./4-9.md) | Done | Validate hierarchy integrity and prevent invalid operations |
 | 4-10 | [Implement circular dependency prevention](./4-10.md) | Proposed | Safeguards to prevent circular hierarchies and dependencies |
 | 4-11 | [Implement transaction support for complex operations](./4-11.md) | Proposed | Atomic operations for complex hierarchy restructuring |
 | 4-12 | [Implement batch hierarchy restructuring](./4-12.md) | Proposed | Execute multiple hierarchy operations as coordinated batches |
