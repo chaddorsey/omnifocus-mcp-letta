@@ -105,3 +105,56 @@ export async function listFolders(params = {}) {
     }
     return result.result;
 }
+// ===== PROJECT MOVEMENT FUNCTIONS (Task 4-2) =====
+/**
+ * Move a project to a different folder
+ */
+export async function moveProject(params) {
+    // Client-side validation
+    if (!params.projectId || typeof params.projectId !== 'string') {
+        throw new Error("projectId is required and must be a string");
+    }
+    if (params.position !== undefined && (!Number.isInteger(params.position) || params.position < 0)) {
+        throw new Error("Position must be a non-negative integer");
+    }
+    const result = await callOmniFocus({
+        command: "moveProject",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Validate a project move before execution
+ */
+export async function validateProjectMove(params) {
+    if (!params.projectId || typeof params.projectId !== 'string') {
+        throw new Error("projectId is required and must be a string");
+    }
+    const result = await callOmniFocus({
+        command: "validateProjectMove",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Get project information by ID
+ */
+export async function getProjectById(params) {
+    if (!params.projectId || typeof params.projectId !== 'string') {
+        throw new Error("projectId is required and must be a string");
+    }
+    const result = await callOmniFocus({
+        command: "getProjectById",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}

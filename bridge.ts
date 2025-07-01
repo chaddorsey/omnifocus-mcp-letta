@@ -72,6 +72,77 @@ export interface FolderInfo {
   totalProjectsCount?: number;
 }
 
+// ===== PROJECT MOVEMENT INTERFACES (Task 4-2) =====
+
+/**
+ * Parameters for moving a project between folders
+ */
+export interface MoveProjectParams {
+  projectId: string;
+  targetFolderId?: string; // null/undefined for library root
+  position?: number;
+}
+
+/**
+ * Parameters for validating a project move
+ */
+export interface ValidateProjectMoveParams {
+  projectId: string;
+  targetFolderId?: string;
+}
+
+/**
+ * Parameters for getting a project by ID
+ */
+export interface GetProjectByIdParams {
+  projectId: string;
+}
+
+/**
+ * Response from project movement
+ */
+export interface MoveProjectResponse {
+  projectId: string;
+  projectName: string;
+  originalFolderId: string | null;
+  newFolderId: string | null;
+  moved: boolean;
+  taskCount: number;
+}
+
+/**
+ * Response from project move validation
+ */
+export interface ValidateProjectMoveResponse {
+  valid: boolean;
+  error?: string;
+  projectName?: string;
+  currentFolderId?: string | null;
+  targetFolderId?: string | null;
+}
+
+/**
+ * Project information response
+ */
+export interface ProjectInfo {
+  projectId: string;
+  projectName: string;
+  folderId: string | null;
+  folderName: string | null;
+  status: string;
+  completed: boolean;
+  active: boolean;
+  sequential: boolean;
+  completedByChildren: boolean;
+  taskCount: number;
+  activeTaskCount: number;
+  completedTaskCount: number;
+  dueDate: string | null;
+  deferDate: string | null;
+  flagged: boolean;
+  note: string;
+}
+
 /**
  * Call OmniFocus via its JavaScript‐for‐Automation plugin.
  * All debug output goes to **stderr** so stdout stays JSON-only.
@@ -191,4 +262,71 @@ export async function listFolders(params: ListFoldersParams = {}): Promise<Folde
   }
 
   return result.result as FolderInfo[];
+}
+
+// ===== PROJECT MOVEMENT FUNCTIONS (Task 4-2) =====
+
+/**
+ * Move a project to a different folder
+ */
+export async function moveProject(params: MoveProjectParams): Promise<MoveProjectResponse> {
+  // Client-side validation
+  if (!params.projectId || typeof params.projectId !== 'string') {
+    throw new Error("projectId is required and must be a string");
+  }
+
+  if (params.position !== undefined && (!Number.isInteger(params.position) || params.position < 0)) {
+    throw new Error("Position must be a non-negative integer");
+  }
+
+  const result = await callOmniFocus({
+    command: "moveProject",
+    args: params
+  });
+
+  if (result.error) {
+    throw new Error(result.error);
+  }
+
+  return result.result as MoveProjectResponse;
+}
+
+/**
+ * Validate a project move before execution
+ */
+export async function validateProjectMove(params: ValidateProjectMoveParams): Promise<ValidateProjectMoveResponse> {
+  if (!params.projectId || typeof params.projectId !== 'string') {
+    throw new Error("projectId is required and must be a string");
+  }
+
+  const result = await callOmniFocus({
+    command: "validateProjectMove",
+    args: params
+  });
+
+  if (result.error) {
+    throw new Error(result.error);
+  }
+
+  return result.result as ValidateProjectMoveResponse;
+}
+
+/**
+ * Get project information by ID
+ */
+export async function getProjectById(params: GetProjectByIdParams): Promise<ProjectInfo | null> {
+  if (!params.projectId || typeof params.projectId !== 'string') {
+    throw new Error("projectId is required and must be a string");
+  }
+
+  const result = await callOmniFocus({
+    command: "getProjectById",
+    args: params
+  });
+
+  if (result.error) {
+    throw new Error(result.error);
+  }
+
+  return result.result as ProjectInfo | null;
 }

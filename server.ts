@@ -497,6 +497,45 @@ server.tool(
   }
 );
 
+server.tool(
+  "moveProject",
+  "Move a project between folders with optional position control",
+  {
+    projectId: z.string().describe("Project UUID to move"),
+    targetFolderId: z.string().optional().describe("Target folder UUID (omit for library root)"),
+    position: z.number().int().min(0).optional().describe("Position within target folder (0-based index)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "moveProject", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateProjectMove",
+  "Validate a project move before execution, checking for errors and redundant moves",
+  {
+    projectId: z.string().describe("Project UUID to validate move for"),
+    targetFolderId: z.string().optional().describe("Target folder UUID (omit for library root)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateProjectMove", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "getProjectById",
+  "Get detailed information about a specific project by its UUID",
+  {
+    projectId: z.string().describe("Project UUID to retrieve information for")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "getProjectById", args });
+    return asJsonText(result);
+  }
+);
+
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 
 server.tool(

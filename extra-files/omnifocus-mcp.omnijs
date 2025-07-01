@@ -3074,6 +3074,185 @@
     
     return result;
   };
+  
+  // ===== PROJECT MOVEMENT METHODS (Task 4-2) =====
+  
+  lib.moveProject = params => {
+    const startTime = Date.now();
+    
+    if (!params.projectId || typeof params.projectId !== 'string') {
+      throw new Error("Project ID is required and must be a string");
+    }
+    
+    const projectId = params.projectId;
+    const targetFolderId = params.targetFolderId; // null for library root
+    const position = params.position; // number for position within target
+    
+    try {
+      // Find the project to move
+      const project = flattenedProjects.find(p => bareId(p.id) === projectId);
+      if (!project) {
+        throw new Error(`Project not found: ${projectId}`);
+      }
+      
+      // Store original location for rollback info
+      const originalFolder = project.parentFolder;
+      const originalFolderId = originalFolder ? bareId(originalFolder.id) : null;
+      
+      let insertionLocation = null;
+      
+      // Determine target insertion location
+      if (targetFolderId) {
+        // Move to specific folder
+        const targetFolder = flattenedSections.find(f => 
+          f.constructor.name === 'Folder' && bareId(f.id) === targetFolderId
+        );
+        
+        if (!targetFolder) {
+          throw new Error(`Target folder not found: ${targetFolderId}`);
+        }
+        
+        if (typeof position === 'number') {
+          // Position within target folder
+          const folderProjects = Array.from(targetFolder.projects);
+          if (position >= 0 && position < folderProjects.length) {
+            insertionLocation = folderProjects[position].before;
+          } else if (position >= folderProjects.length) {
+            insertionLocation = targetFolder.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${folderProjects.length}`);
+          }
+        } else {
+          // Default to end of target folder
+          insertionLocation = targetFolder.ending;
+        }
+      } else {
+        // Move to library root
+        if (typeof position === 'number') {
+          // Position within library
+          const libraryProjects = Array.from(library).filter(item => 
+            item.constructor.name === 'Project'
+          );
+          if (position >= 0 && position < libraryProjects.length) {
+            insertionLocation = libraryProjects[position].before;
+          } else if (position >= libraryProjects.length) {
+            insertionLocation = library.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${libraryProjects.length}`);
+          }
+        } else {
+          // Default to end of library
+          insertionLocation = library.ending;
+        }
+      }
+      
+      // Perform the move using the global moveSections function from Database
+      moveSections([project], insertionLocation);
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('project', projectId);
+      if (originalFolderId) {
+        invalidateOrganizationalCache('folder', originalFolderId);
+      }
+      if (targetFolderId) {
+        invalidateOrganizationalCache('folder', targetFolderId);
+      }
+      
+      const result = {
+        projectId: bareId(project.id),
+        projectName: project.name,
+        originalFolderId: originalFolderId,
+        newFolderId: project.parentFolder ? bareId(project.parentFolder.id) : null,
+        moved: true,
+        taskCount: project.flattenedTasks.length
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('moveProject', startTime, false);
+      console.log(`[TIMING] moveProject completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] moveProject failed: ${error.message}`);
+      throw new Error(`Failed to move project: ${error.message}`);
+    }
+  };
+  
+  lib.validateProjectMove = params => {
+    const projectId = params.projectId;
+    const targetFolderId = params.targetFolderId;
+    
+    if (!projectId || typeof projectId !== 'string') {
+      return { valid: false, error: "Project ID is required and must be a string" };
+    }
+    
+    // Check if project exists
+    const project = flattenedProjects.find(p => bareId(p.id) === projectId);
+    if (!project) {
+      return { valid: false, error: `Project not found: ${projectId}` };
+    }
+    
+    // Check if target folder exists (if specified)
+    if (targetFolderId) {
+      const targetFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === targetFolderId
+      );
+      if (!targetFolder) {
+        return { valid: false, error: `Target folder not found: ${targetFolderId}` };
+      }
+      
+      // Check if move would be redundant
+      if (project.parentFolder && bareId(project.parentFolder.id) === targetFolderId) {
+        return { valid: false, error: "Project is already in the target folder" };
+      }
+    } else {
+      // Check if move to library root would be redundant
+      if (!project.parentFolder) {
+        return { valid: false, error: "Project is already at library root" };
+      }
+    }
+    
+    return { 
+      valid: true, 
+      projectName: project.name,
+      currentFolderId: project.parentFolder ? bareId(project.parentFolder.id) : null,
+      targetFolderId: targetFolderId || null
+    };
+  };
+  
+  lib.getProjectById = params => {
+    const projectId = params.projectId;
+    
+    if (!projectId) {
+      throw new Error("projectId parameter is required");
+    }
+    
+    const project = flattenedProjects.find(p => bareId(p.id) === projectId);
+    
+    if (!project) {
+      return null;
+    }
+    
+    return {
+      projectId: bareId(project.id),
+      projectName: project.name,
+      folderId: project.parentFolder ? bareId(project.parentFolder.id) : null,
+      folderName: project.parentFolder ? project.parentFolder.name : null,
+      status: project.status.name,
+      completed: project.completed,
+      active: project.effectiveActive,
+      sequential: project.sequential,
+      completedByChildren: project.completedByChildren,
+      taskCount: project.flattenedTasks.length,
+      activeTaskCount: Array.from(project.flattenedTasks).filter(t => !t.completed && t.effectiveActive).length,
+      completedTaskCount: Array.from(project.flattenedTasks).filter(t => t.completed).length,
+      dueDate: project.dueDate ? project.dueDate.toISOString() : null,
+      deferDate: project.deferDate ? project.deferDate.toISOString() : null,
+      flagged: project.effectiveFlagged,
+      note: project.note || ""
+    };
+  };
 
   lib.request = raw => {
     let msg;
