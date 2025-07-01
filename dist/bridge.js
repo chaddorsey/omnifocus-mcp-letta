@@ -158,3 +158,97 @@ export async function getProjectById(params) {
     }
     return result.result;
 }
+// ===== SUBTASK CREATION FUNCTIONS (Task 4-7) =====
+/**
+ * Create a new subtask under a parent task
+ */
+export async function createSubtask(params) {
+    // Client-side validation
+    if (!params.parentTaskId || typeof params.parentTaskId !== 'string') {
+        throw new Error("parentTaskId is required and must be a string");
+    }
+    if (!params.name || typeof params.name !== 'string' || params.name.trim() === '') {
+        throw new Error("name is required and must be a non-empty string");
+    }
+    if (params.position && !['beginning', 'ending', 'before', 'after'].includes(params.position)) {
+        throw new Error("position must be one of: 'beginning', 'ending', 'before', 'after'");
+    }
+    if ((params.position === 'before' || params.position === 'after') && !params.siblingTaskId) {
+        throw new Error("siblingTaskId is required when position is 'before' or 'after'");
+    }
+    const result = await callOmniFocus({
+        command: "createSubtask",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Get complete hierarchy of a task and its children
+ */
+export async function getTaskHierarchy(params) {
+    if (!params.taskId || typeof params.taskId !== 'string') {
+        throw new Error("taskId is required and must be a string");
+    }
+    if (params.maxDepth !== undefined && (!Number.isInteger(params.maxDepth) || params.maxDepth < 1)) {
+        throw new Error("maxDepth must be a positive integer");
+    }
+    const result = await callOmniFocus({
+        command: "getTaskHierarchy",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Create multiple subtasks at once with hierarchy support
+ */
+export async function createSubtaskHierarchy(params) {
+    if (!params.parentTaskId || typeof params.parentTaskId !== 'string') {
+        throw new Error("parentTaskId is required and must be a string");
+    }
+    if (!Array.isArray(params.subtaskSpecs) || params.subtaskSpecs.length === 0) {
+        throw new Error("subtaskSpecs is required and must be a non-empty array");
+    }
+    // Validate each subtask spec
+    for (let i = 0; i < params.subtaskSpecs.length; i++) {
+        const spec = params.subtaskSpecs[i];
+        if (!spec.name || typeof spec.name !== 'string' || spec.name.trim() === '') {
+            throw new Error(`subtaskSpecs[${i}].name is required and must be a non-empty string`);
+        }
+        if (spec.position && !['beginning', 'ending', 'before', 'after'].includes(spec.position)) {
+            throw new Error(`subtaskSpecs[${i}].position must be one of: 'beginning', 'ending', 'before', 'after'`);
+        }
+        if ((spec.position === 'before' || spec.position === 'after') && !spec.siblingTaskId) {
+            throw new Error(`subtaskSpecs[${i}].siblingTaskId is required when position is 'before' or 'after'`);
+        }
+    }
+    const result = await callOmniFocus({
+        command: "createSubtaskHierarchy",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Validate subtask creation parameters before execution
+ */
+export async function validateSubtaskCreation(params) {
+    if (!params.parentTaskId || typeof params.parentTaskId !== 'string') {
+        throw new Error("parentTaskId is required and must be a string");
+    }
+    const result = await callOmniFocus({
+        command: "validateSubtaskCreation",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}

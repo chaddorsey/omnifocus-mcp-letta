@@ -138,6 +138,11 @@
       }
     });
   }
+
+  function invalidateQueryCache(changeType, entityId) {
+    // Query cache invalidation - delegate to organizational cache for now
+    invalidateOrganizationalCache(changeType, entityId);
+  }
   
   function trackPerformance(methodName, startTime, wasCached = false) {
     const duration = Date.now() - startTime;
@@ -4369,6 +4374,378 @@
         dependents: dependents.length
       }
     };
+  };
+
+  lib.createSubtask = params => {
+    const startTime = Date.now();
+    const parentTaskId = params.parentTaskId;
+    const name = params.name;
+    const properties = params.properties || {};
+    const position = params.position || null;
+    const siblingTaskId = params.siblingTaskId || null;
+    
+    if (!parentTaskId) {
+      throw new Error("parentTaskId parameter is required");
+    }
+    
+    if (!name || typeof name !== 'string' || name.trim().length === 0) {
+      throw new Error("name parameter is required and must be a non-empty string");
+    }
+    
+    try {
+      const parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+      if (!parentTask) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
+
+      // Check if parent task is completed or dropped
+      if (parentTask.completed) {
+        throw new Error("Cannot create subtask under completed parent task");
+      }
+      
+      if (parentTask.dropDate) {
+        throw new Error("Cannot create subtask under dropped parent task");
+      }
+
+      // Determine insertion location
+      let insertLocation = parentTask; // Default: end of parent's children
+      
+      if (position) {
+        switch (position) {
+          case "beginning":
+            insertLocation = parentTask.beginning;
+            break;
+          case "ending":
+            insertLocation = parentTask.ending;
+            break;
+          case "before":
+            if (siblingTaskId) {
+              const siblingTask = flattenedTasks.find(t => bareId(t.id) === siblingTaskId);
+              if (siblingTask && siblingTask.parent === parentTask) {
+                insertLocation = siblingTask.before;
+              } else {
+                throw new Error("Sibling task not found or not a child of parent");
+              }
+            } else {
+              throw new Error("Sibling task ID required for 'before' position");
+            }
+            break;
+          case "after":
+            if (siblingTaskId) {
+              const siblingTask = flattenedTasks.find(t => bareId(t.id) === siblingTaskId);
+              if (siblingTask && siblingTask.parent === parentTask) {
+                insertLocation = siblingTask.after;
+              } else {
+                throw new Error("Sibling task not found or not a child of parent");
+              }
+            } else {
+              throw new Error("Sibling task ID required for 'after' position");
+            }
+            break;
+          default:
+            throw new Error("Invalid position. Use 'beginning', 'ending', 'before', or 'after'");
+        }
+      }
+
+      // Create the subtask
+      const subtask = new Task(name.trim(), insertLocation);
+
+      // Set properties if provided
+      if (properties.note) subtask.note = properties.note;
+      if (properties.dueDate) subtask.dueDate = new Date(properties.dueDate);
+      if (properties.deferDate) subtask.deferDate = new Date(properties.deferDate);
+      if (properties.estimatedMinutes !== undefined) subtask.estimatedMinutes = properties.estimatedMinutes;
+      if (properties.flagged !== undefined) subtask.flagged = properties.flagged;
+      if (properties.completedByChildren !== undefined) subtask.completedByChildren = properties.completedByChildren;
+
+      // Add tags if provided
+      if (properties.tagNames && Array.isArray(properties.tagNames)) {
+        for (const tagName of properties.tagNames) {
+          const tag = flattenedTags.find(t => t.name === tagName);
+          if (tag) {
+            subtask.addTag(tag);
+          }
+        }
+      }
+
+      // Invalidate caches
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('createSubtask', startTime, false);
+      console.log(`[TIMING] createSubtask completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        task: {
+          id: bareId(subtask.id),
+          name: subtask.name,
+          note: subtask.note,
+          completed: subtask.completed,
+          flagged: subtask.flagged,
+          dueDate: subtask.dueDate ? subtask.dueDate.toISOString() : null,
+          deferDate: subtask.deferDate ? subtask.deferDate.toISOString() : null,
+          estimatedMinutes: subtask.estimatedMinutes,
+          completedByChildren: subtask.completedByChildren,
+          parentTaskId: bareId(parentTask.id),
+          parentTaskName: parentTask.name,
+          containingProject: subtask.containingProject ? {
+            id: bareId(subtask.containingProject.id),
+            name: subtask.containingProject.name
+          } : null,
+          tags: Array.from(subtask.tags).map(tag => ({
+            id: bareId(tag.id),
+            name: tag.name
+          }))
+        }
+      };
+    } catch (error) {
+      console.log(`[ERROR] createSubtask failed: ${error.message}`);
+      throw new Error(`Failed to create subtask: ${error.message}`);
+    }
+  };
+
+  lib.getTaskHierarchy = params => {
+    const startTime = Date.now();
+    const taskId = params.taskId;
+    const maxDepth = params.maxDepth || 10;
+    
+    if (!taskId) {
+      throw new Error("taskId parameter is required");
+    }
+    
+    try {
+      const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}`);
+      }
+
+      const buildHierarchy = (currentTask, depth) => {
+        if (depth >= maxDepth) {
+          return { 
+            id: bareId(currentTask.id),
+            name: currentTask.name,
+            completed: currentTask.completed,
+            flagged: currentTask.flagged,
+            children: [], 
+            maxDepthReached: true 
+          };
+        }
+
+        const children = [];
+        for (const childTask of currentTask.children) {
+          children.push(buildHierarchy(childTask, depth + 1));
+        }
+
+        return {
+          id: bareId(currentTask.id),
+          name: currentTask.name,
+          note: currentTask.note,
+          completed: currentTask.completed,
+          flagged: currentTask.flagged,
+          dueDate: currentTask.dueDate ? currentTask.dueDate.toISOString() : null,
+          deferDate: currentTask.deferDate ? currentTask.deferDate.toISOString() : null,
+          estimatedMinutes: currentTask.estimatedMinutes,
+          completedByChildren: currentTask.completedByChildren,
+          children: children,
+          hasChildren: children.length > 0,
+          depth: depth,
+          parentTaskId: currentTask.parent ? bareId(currentTask.parent.id) : null,
+          containingProject: currentTask.containingProject ? {
+            id: bareId(currentTask.containingProject.id),
+            name: currentTask.containingProject.name
+          } : null,
+          tags: Array.from(currentTask.tags).map(tag => ({
+            id: bareId(tag.id),
+            name: tag.name
+          }))
+        };
+      };
+
+      const result = buildHierarchy(task, 0);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('getTaskHierarchy', startTime, false);
+      console.log(`[TIMING] getTaskHierarchy completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        hierarchy: result
+      };
+    } catch (error) {
+      console.log(`[ERROR] getTaskHierarchy failed: ${error.message}`);
+      throw new Error(`Failed to get task hierarchy: ${error.message}`);
+    }
+  };
+
+  lib.createSubtaskHierarchy = params => {
+    const startTime = Date.now();
+    const parentTaskId = params.parentTaskId;
+    const subtaskSpecs = params.subtaskSpecs || [];
+    
+    if (!parentTaskId) {
+      throw new Error("parentTaskId parameter is required");
+    }
+    
+    if (!Array.isArray(subtaskSpecs) || subtaskSpecs.length === 0) {
+      throw new Error("subtaskSpecs parameter is required and must be a non-empty array");
+    }
+    
+    try {
+      const parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+      if (!parentTask) {
+        throw new Error(`Parent task not found: ${parentTaskId}`);
+      }
+
+      if (parentTask.completed) {
+        throw new Error("Cannot create subtasks under completed parent task");
+      }
+      
+      if (parentTask.dropDate) {
+        throw new Error("Cannot create subtasks under dropped parent task");
+      }
+
+      const results = [];
+      const createdTasks = new Map(); // Track created tasks by name for parent references
+
+      for (const spec of subtaskSpecs) {
+        try {
+          const { name, properties = {}, position = null, siblingTaskId = null, parentName = null } = spec;
+          
+          if (!name || typeof name !== 'string' || name.trim().length === 0) {
+            results.push({
+              name: name || "unnamed",
+              success: false,
+              error: "Subtask name is required and must be a non-empty string"
+            });
+            continue;
+          }
+
+          // Determine the actual parent for this subtask
+          let actualParentTaskId = parentTaskId;
+          if (parentName && createdTasks.has(parentName)) {
+            actualParentTaskId = bareId(createdTasks.get(parentName).id);
+          }
+
+          // Create the subtask using the existing createSubtask method
+          const createResult = lib.createSubtask({
+            parentTaskId: actualParentTaskId,
+            name: name,
+            properties: properties,
+            position: position,
+            siblingTaskId: siblingTaskId
+          });
+
+          if (createResult.success) {
+            // Store the created task for potential use as parent
+            const createdTask = flattenedTasks.find(t => bareId(t.id) === createResult.task.id);
+            if (createdTask) {
+              createdTasks.set(name, createdTask);
+            }
+          }
+
+          results.push({
+            name: name,
+            success: createResult.success,
+            task: createResult.task || null,
+            error: createResult.error || null
+          });
+        } catch (specError) {
+          results.push({
+            name: spec.name || "unnamed",
+            success: false,
+            error: specError.message
+          });
+        }
+      }
+
+      // Invalidate caches after all creations
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('createSubtaskHierarchy', startTime, false);
+      console.log(`[TIMING] createSubtaskHierarchy completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        results: results,
+        totalCreated: results.filter(r => r.success).length,
+        totalRequested: subtaskSpecs.length
+      };
+    } catch (error) {
+      console.log(`[ERROR] createSubtaskHierarchy failed: ${error.message}`);
+      throw new Error(`Failed to create subtask hierarchy: ${error.message}`);
+    }
+  };
+
+  lib.validateSubtaskCreation = params => {
+    const parentTaskId = params.parentTaskId;
+    const properties = params.properties || {};
+    
+    if (!parentTaskId) {
+      return { valid: false, error: "parentTaskId parameter is required" };
+    }
+    
+    try {
+      const parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+      if (!parentTask) {
+        return { valid: false, error: `Parent task not found: ${parentTaskId}` };
+      }
+
+      // Check if parent task is completed
+      if (parentTask.completed) {
+        return { valid: false, error: "Cannot create subtask under completed task" };
+      }
+
+      // Check if parent task is dropped
+      if (parentTask.dropDate) {
+        return { valid: false, error: "Cannot create subtask under dropped task" };
+      }
+
+      // Validate tag names if provided
+      if (properties.tagNames && Array.isArray(properties.tagNames)) {
+        for (const tagName of properties.tagNames) {
+          const tag = flattenedTags.find(t => t.name === tagName);
+          if (!tag) {
+            return { valid: false, error: `Tag '${tagName}' not found` };
+          }
+        }
+      }
+
+      // Validate dates if provided
+      if (properties.dueDate) {
+        try {
+          new Date(properties.dueDate);
+        } catch (e) {
+          return { valid: false, error: "Invalid due date format" };
+        }
+      }
+
+      if (properties.deferDate) {
+        try {
+          new Date(properties.deferDate);
+        } catch (e) {
+          return { valid: false, error: "Invalid defer date format" };
+        }
+      }
+
+      return { 
+        valid: true,
+        parentTask: {
+          id: bareId(parentTask.id),
+          name: parentTask.name,
+          completed: parentTask.completed,
+          hasChildren: parentTask.children.length > 0,
+          childCount: parentTask.children.length,
+          containingProject: parentTask.containingProject ? {
+            id: bareId(parentTask.containingProject.id),
+            name: parentTask.containingProject.name
+          } : null
+        }
+      };
+    } catch (error) {
+      return { valid: false, error: error.message };
+    }
   };
 
   lib.request = raw => {

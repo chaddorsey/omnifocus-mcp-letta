@@ -470,6 +470,68 @@ server.tool("getTaskRelationships", "Get detailed information about all relation
     const result = await callOmniFocus({ command: "getTaskRelationships", args });
     return asJsonText(result);
 });
+// ============ SUBTASK CREATION AND HIERARCHY MANAGEMENT TOOLS (Task 4-7) ============
+server.tool("createSubtask", "Create a new subtask under an existing parent task with optional properties and positioning", {
+    parentTaskId: z.string().describe("Parent task UUID to create subtask under"),
+    name: z.string().describe("Name/title for the new subtask"),
+    properties: z.object({
+        note: z.string().optional().describe("Task note content"),
+        dueDate: z.string().optional().describe("ISO format due date"),
+        deferDate: z.string().optional().describe("ISO format defer date"),
+        estimatedMinutes: z.number().positive().optional().describe("Estimated duration in minutes"),
+        flagged: z.boolean().optional().describe("Whether to flag the subtask"),
+        completedByChildren: z.boolean().optional().describe("Whether subtask completes when all its children are complete"),
+        tagNames: z.array(z.string()).optional().describe("Tag names to apply to the subtask")
+    }).optional().describe("Optional properties for the new subtask"),
+    position: z.enum(['beginning', 'ending', 'before', 'after']).optional().describe("Position within parent's children"),
+    siblingTaskId: z.string().optional().describe("Sibling task UUID (required for 'before' or 'after' position)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "createSubtask", args });
+    return asJsonText(result);
+});
+server.tool("getTaskHierarchy", "Get the complete hierarchy tree of a task and all its descendants with full task details", {
+    taskId: z.string().describe("Task UUID to get hierarchy for"),
+    maxDepth: z.number().int().positive().optional().describe("Maximum depth to traverse (default: 10)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getTaskHierarchy", args });
+    return asJsonText(result);
+});
+server.tool("createSubtaskHierarchy", "Create multiple subtasks at once with support for multi-level hierarchies and complex parent-child relationships", {
+    parentTaskId: z.string().describe("Parent task UUID to create subtask hierarchy under"),
+    subtaskSpecs: z.array(z.object({
+        name: z.string().describe("Name for this subtask"),
+        properties: z.object({
+            note: z.string().optional().describe("Task note content"),
+            dueDate: z.string().optional().describe("ISO format due date"),
+            deferDate: z.string().optional().describe("ISO format defer date"),
+            estimatedMinutes: z.number().positive().optional().describe("Estimated duration in minutes"),
+            flagged: z.boolean().optional().describe("Whether to flag the subtask"),
+            completedByChildren: z.boolean().optional().describe("Whether subtask completes when all its children are complete"),
+            tagNames: z.array(z.string()).optional().describe("Tag names to apply to the subtask")
+        }).optional().describe("Optional properties for this subtask"),
+        position: z.enum(['beginning', 'ending', 'before', 'after']).optional().describe("Position within parent's children"),
+        siblingTaskId: z.string().optional().describe("Sibling task UUID (required for 'before' or 'after' position)"),
+        parentName: z.string().optional().describe("Name of previously created subtask to use as parent (for multi-level hierarchies)")
+    })).describe("Array of subtask specifications to create")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "createSubtaskHierarchy", args });
+    return asJsonText(result);
+});
+server.tool("validateSubtaskCreation", "Validate subtask creation parameters before execution, checking parent task status and property validity", {
+    parentTaskId: z.string().describe("Parent task UUID to validate subtask creation for"),
+    properties: z.object({
+        note: z.string().optional().describe("Task note content"),
+        dueDate: z.string().optional().describe("ISO format due date"),
+        deferDate: z.string().optional().describe("ISO format defer date"),
+        estimatedMinutes: z.number().positive().optional().describe("Estimated duration in minutes"),
+        flagged: z.boolean().optional().describe("Whether to flag the subtask"),
+        completedByChildren: z.boolean().optional().describe("Whether subtask completes when all its children are complete"),
+        tagNames: z.array(z.string()).optional().describe("Tag names to apply to the subtask")
+    }).optional().describe("Optional properties to validate")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "validateSubtaskCreation", args });
+    return asJsonText(result);
+});
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 server.tool("getProjectGroupType", "Get the group type (parallel/sequential) for a project's tasks", {
     projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
