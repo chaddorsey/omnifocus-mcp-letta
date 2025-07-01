@@ -809,6 +809,102 @@ server.tool(
   }
 );
 
+// ============ ADVANCED HIERARCHY OPERATIONS TOOLS (Task 4-8) ============
+
+server.tool(
+  "flattenTaskHierarchy",
+  "Flatten a task hierarchy with configurable flattening behavior - either to direct children or parent level",
+  {
+    rootTaskId: z.string().describe("UUID of the root task whose hierarchy should be flattened"),
+    preserveOrder: z.boolean().optional().describe("Whether to preserve the original task order (default: true)"),
+    targetProjectId: z.string().optional().describe("Optional project UUID to move flattened tasks to (otherwise follows flattenTo behavior)"),
+    flattenTo: z.enum(['directChildren', 'parentLevel']).optional().describe("Flatten mode: 'directChildren' makes all subtasks direct children of root task, 'parentLevel' moves all subtasks to same level as root task (default: directChildren)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "flattenTaskHierarchy", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "moveTaskBranch",
+  "Move an entire task branch (task and all its descendants) to a new location",
+  {
+    taskId: z.string().describe("UUID of the root task of the branch to move"),
+    newParentId: z.string().optional().describe("UUID of the new parent task (omit to move to project root/inbox)"),
+    position: z.enum(['beginning', 'ending', 'before', 'after']).optional().describe("Position within the new parent's children (default: ending)"),
+    siblingTaskId: z.string().optional().describe("Sibling task UUID for before/after positioning")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "moveTaskBranch", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "nestTasksAsHierarchy",
+  "Convert flat tasks into a hierarchical structure based on provided hierarchy definition",
+  {
+    taskIds: z.array(z.string()).describe("Array of task UUIDs to be organized into hierarchy"),
+    hierarchyStructure: z.array(z.object({
+      taskId: z.string().describe("Task UUID being positioned"),
+      parentId: z.string().optional().describe("Parent task UUID within the hierarchy (optional for root level)"),
+      position: z.enum(['beginning', 'ending']).optional().describe("Position within parent's children (default: ending)")
+    })).describe("Array defining the hierarchy structure"),
+    parentTaskId: z.string().optional().describe("Optional parent task UUID to nest the entire hierarchy under")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "nestTasksAsHierarchy", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "restructureTaskHierarchy",
+  "Execute multiple hierarchy operations in sequence for complex restructuring",
+  {
+          operations: z.array(z.object({
+        type: z.enum(['move', 'moveBranch', 'createSubtask', 'flatten', 'nest']).describe("Type of operation to perform"),
+        taskId: z.string().optional().describe("Task UUID (for move, moveBranch operations)"),
+        parentTaskId: z.string().optional().describe("Parent task UUID (for createSubtask, nest operations)"),
+        newParentId: z.string().optional().describe("New parent UUID (for move, moveBranch operations)"),
+        targetProjectId: z.string().optional().describe("Target project UUID (for move operations)"),
+        rootTaskId: z.string().optional().describe("Root task UUID (for flatten operations)"),
+        flattenTo: z.enum(['directChildren', 'parentLevel']).optional().describe("Flatten mode (for flatten operations): 'directChildren' or 'parentLevel'"),
+        taskIds: z.array(z.string()).optional().describe("Task UUIDs array (for nest operations)"),
+        hierarchyStructure: z.array(z.any()).optional().describe("Hierarchy structure (for nest operations)"),
+        name: z.string().optional().describe("Task name (for createSubtask operations)"),
+        position: z.string().optional().describe("Position specification"),
+        includeSubtasks: z.boolean().optional().describe("Include subtasks when moving (for move operations)"),
+        properties: z.object({}).optional().describe("Task properties (for createSubtask operations)")
+      })).describe("Array of hierarchy operations to execute"),
+    validateOnly: z.boolean().optional().describe("Only validate operations without executing them (default: false)"),
+    stopOnError: z.boolean().optional().describe("Stop execution on first error (default: true)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "restructureTaskHierarchy", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "previewHierarchyOperation",
+  "Preview the effects of a hierarchy operation without executing it",
+  {
+    operation: z.object({
+      type: z.enum(['move', 'moveBranch', 'flatten', 'nest']).describe("Type of operation"),
+      taskId: z.string().optional().describe("Task UUID for move/moveBranch operations"),
+      rootTaskId: z.string().optional().describe("Root task UUID for flatten operations"),
+      taskIds: z.array(z.string()).optional().describe("Task UUIDs for nest operations"),
+      hierarchyStructure: z.array(z.any()).optional().describe("Hierarchy structure for nest operations")
+    }).describe("Operation to preview")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "previewHierarchyOperation", args });
+    return asJsonText(result);
+  }
+);
+
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 
 server.tool(

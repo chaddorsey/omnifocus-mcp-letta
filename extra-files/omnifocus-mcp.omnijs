@@ -222,6 +222,17 @@
     return m ? m[1] : s;
   }
 
+  // Helper function to calculate task depth (number of parent levels)
+  function calculateTaskDepth(task) {
+    let depth = 0;
+    let currentTask = task;
+    while (currentTask.parent) {
+      depth++;
+      currentTask = currentTask.parent;
+    }
+    return depth;
+  }
+
   // Helper function to check if a project is in an excluded folder hierarchy
   function isInExcludedFolder(project, excludeFolderIds) {
     if (!project || !project.folder || excludeFolderIds.length === 0) {
@@ -4036,7 +4047,7 @@
         completed: subtask.completed,
         flagged: subtask.flagged,
         parentTaskId: subtask.parent ? bareId(subtask.parent.id) : null,
-        depth: subtask.parent === task ? 1 : Array.from(subtask.ancestors()).length - Array.from(task.ancestors()).length - 1,
+                    depth: subtask.parent === task ? 1 : calculateTaskDepth(subtask) - calculateTaskDepth(task),
         dueDate: subtask.dueDate ? subtask.dueDate.toISOString() : null,
         note: subtask.note || ""
       }))
@@ -4353,7 +4364,7 @@
         id: bareId(descendant.id),
         name: descendant.name,
         completed: descendant.completed,
-        depth: Array.from(descendant.ancestors()).length - Array.from(task.ancestors()).length - 1
+                    depth: calculateTaskDepth(descendant) - calculateTaskDepth(task)
       })),
       dependencies: dependencies.map(dep => ({
         id: bareId(dep.id),
@@ -4745,6 +4756,914 @@
       };
     } catch (error) {
       return { valid: false, error: error.message };
+    }
+  };
+
+  lib.flattenTaskHierarchy = params => {
+    const startTime = Date.now();
+    const rootTaskId = params.rootTaskId;
+    const preserveOrder = params.preserveOrder !== undefined ? params.preserveOrder : true;
+    const targetProjectId = params.targetProjectId || null;
+    const removeFromParent = params.removeFromParent !== undefined ? params.removeFromParent : false;
+    const flattenTo = params.flattenTo || 'directChildren'; // 'directChildren' or 'parentLevel'
+    
+    if (!rootTaskId) {
+      throw new Error("rootTaskId parameter is required");
+    }
+    
+    try {
+      const rootTask = flattenedTasks.find(t => bareId(t.id) === rootTaskId);
+      if (!rootTask) {
+        throw new Error(`Root task not found: ${rootTaskId}`);
+      }
+
+      // Collect all descendant tasks in order
+      const allDescendants = [];
+      const gatherDescendants = (task, depth = 0) => {
+        if (depth > 0) { // Skip the root task itself
+          allDescendants.push({
+            task: task,
+            originalDepth: depth,
+            originalParent: task.parent ? bareId(task.parent.id) : null
+          });
+        }
+        for (const child of task.children) {
+          gatherDescendants(child, depth + 1);
+        }
+      };
+
+      gatherDescendants(rootTask);
+
+      if (allDescendants.length === 0) {
+        return {
+          success: true,
+          message: "No child tasks to flatten",
+          tasksFlattened: 0,
+          rootTask: {
+            id: bareId(rootTask.id),
+            name: rootTask.name
+          }
+        };
+      }
+
+      // Validate target project if specified
+      let targetProject = null;
+      if (targetProjectId) {
+        targetProject = flattenedProjects.find(p => bareId(p.id) === targetProjectId);
+        if (!targetProject) {
+          throw new Error(`Target project not found: ${targetProjectId}`);
+        }
+      }
+
+      const movedTasks = [];
+      const errors = [];
+
+      // Move all descendant tasks based on flattenTo mode:
+      // - 'directChildren': Make all descendants direct children of root task
+      // - 'parentLevel': Move all descendants to same level as root task
+      for (const descendantInfo of allDescendants) {
+        try {
+          const task = descendantInfo.task;
+          const originalLocation = {
+            parentTaskId: descendantInfo.originalParent,
+            containingProject: task.containingProject ? bareId(task.containingProject.id) : null
+          };
+
+          // Determine insertion location based on flattening mode
+          let insertionLocation;
+          if (targetProject) {
+            // Move to specific project at root level
+            insertionLocation = targetProject.ending;
+          } else if (flattenTo === 'directChildren') {
+            // Move to become direct child of root task
+            insertionLocation = rootTask.ending;
+          } else if (flattenTo === 'parentLevel') {
+            // Move to same level as root task (project level or parent task level)
+            if (rootTask.parent) {
+              // Root task has a parent, move to same level (siblings)
+              insertionLocation = rootTask.parent.ending;
+            } else if (rootTask.containingProject) {
+              // Root task is at project level, move to project level
+              insertionLocation = rootTask.containingProject.ending;
+            } else {
+              // Root task is in inbox, move to inbox
+              insertionLocation = document.inbox.ending;
+            }
+          } else {
+            throw new Error(`Invalid flattenTo value: ${flattenTo}. Use 'directChildren' or 'parentLevel'`);
+          }
+          
+          // Move the task using correct API
+          moveTasks([task], insertionLocation);
+
+          movedTasks.push({
+            id: bareId(task.id),
+            name: task.name,
+            originalDepth: descendantInfo.originalDepth,
+            originalLocation: originalLocation,
+            newLocation: {
+              containingProject: task.containingProject ? bareId(task.containingProject.id) : null,
+              parentTaskId: task.parent ? bareId(task.parent.id) : null
+            }
+          });
+        } catch (error) {
+          errors.push({
+            taskId: bareId(descendantInfo.task.id),
+            taskName: descendantInfo.task.name,
+            error: error.message
+          });
+        }
+      }
+
+      // Invalidate caches
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('flattenTaskHierarchy', startTime, false);
+      console.log(`[TIMING] flattenTaskHierarchy completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        tasksFlattened: movedTasks.length,
+        rootTask: {
+          id: bareId(rootTask.id),
+          name: rootTask.name,
+          remainingChildren: rootTask.children.length
+        },
+        targetLocation: {
+          type: targetProject ? 'project' : 
+                (flattenTo === 'directChildren' ? 'task' : 
+                 (rootTask.parent ? 'task' : 
+                  (rootTask.containingProject ? 'project' : 'inbox'))),
+          id: targetProject ? bareId(targetProject.id) :
+              (flattenTo === 'directChildren' ? bareId(rootTask.id) :
+               (rootTask.parent ? bareId(rootTask.parent.id) :
+                (rootTask.containingProject ? bareId(rootTask.containingProject.id) : null))),
+          name: targetProject ? targetProject.name :
+                (flattenTo === 'directChildren' ? rootTask.name :
+                 (rootTask.parent ? rootTask.parent.name :
+                  (rootTask.containingProject ? rootTask.containingProject.name : 'Inbox'))),
+          flattenMode: flattenTo
+        },
+        movedTasks: movedTasks,
+        errors: errors.length > 0 ? errors : undefined,
+        preservedOrder: preserveOrder
+      };
+    } catch (error) {
+      console.log(`[ERROR] flattenTaskHierarchy failed: ${error.message}`);
+      throw new Error(`Failed to flatten task hierarchy: ${error.message}`);
+    }
+  };
+
+  lib.moveTaskBranch = params => {
+    const startTime = Date.now();
+    const taskId = params.taskId;
+    const newParentId = params.newParentId;
+    const position = params.position || 'ending';
+    const siblingTaskId = params.siblingTaskId || null;
+    
+    if (!taskId) {
+      throw new Error("taskId parameter is required");
+    }
+    
+    try {
+      const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}`);
+      }
+
+      // Collect all tasks in the branch (task + all descendants)
+      const branchTasks = [task];
+      const gatherBranch = (currentTask) => {
+        for (const child of currentTask.children) {
+          branchTasks.push(child);
+          gatherBranch(child);
+        }
+      };
+      gatherBranch(task);
+
+      // Validate new parent if specified
+      let newParent = null;
+      if (newParentId) {
+        newParent = flattenedTasks.find(t => bareId(t.id) === newParentId);
+        if (!newParent) {
+          throw new Error(`New parent task not found: ${newParentId}`);
+        }
+
+        // Check for circular dependency
+        if (branchTasks.some(branchTask => bareId(branchTask.id) === newParentId)) {
+          throw new Error("Cannot move task branch under one of its own descendants - would create circular dependency");
+        }
+
+        // Check if new parent is completed or dropped
+        if (newParent.completed) {
+          throw new Error("Cannot move task branch under completed parent");
+        }
+        if (newParent.dropDate) {
+          throw new Error("Cannot move task branch under dropped parent");
+        }
+      }
+
+      // Store original location info
+      const originalLocation = {
+        parentTaskId: task.parent ? bareId(task.parent.id) : null,
+        parentTaskName: task.parent ? task.parent.name : null,
+        containingProject: task.containingProject ? bareId(task.containingProject.id) : null,
+        projectName: task.containingProject ? task.containingProject.name : null,
+        position: task.parent ? Array.from(task.parent.children).indexOf(task) : 
+                 (task.containingProject ? Array.from(task.containingProject.tasks).indexOf(task) : -1)
+      };
+
+      // Determine insertion location
+      let insertionLocation;
+      if (newParent) {
+        // Moving to a specific parent task with position control
+        switch (position) {
+          case "beginning":
+            insertionLocation = newParent.beginning;
+            break;
+          case "ending":
+            insertionLocation = newParent.ending;
+            break;
+          case "before":
+            if (siblingTaskId) {
+              const siblingTask = flattenedTasks.find(t => bareId(t.id) === siblingTaskId);
+              if (siblingTask && siblingTask.parent === newParent) {
+                insertionLocation = siblingTask.before;
+              } else {
+                throw new Error("Sibling task not found or not a child of new parent");
+              }
+            } else {
+              throw new Error("Sibling task ID required for 'before' position");
+            }
+            break;
+          case "after":
+            if (siblingTaskId) {
+              const siblingTask = flattenedTasks.find(t => bareId(t.id) === siblingTaskId);
+              if (siblingTask && siblingTask.parent === newParent) {
+                insertionLocation = siblingTask.after;
+              } else {
+                throw new Error("Sibling task not found or not a child of new parent");
+              }
+            } else {
+              throw new Error("Sibling task ID required for 'after' position");
+            }
+            break;
+          default:
+            throw new Error("Invalid position. Use 'beginning', 'ending', 'before', or 'after'");
+        }
+      } else {
+        // Moving to inbox or containing project root
+        if (task.containingProject) {
+          insertionLocation = task.containingProject.ending;
+        } else {
+          insertionLocation = document.inbox.ending;
+        }
+      }
+
+      // Move the root task of the branch (children will follow automatically)
+      moveTasks([task], insertionLocation);
+
+      // Invalidate caches
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('moveTaskBranch', startTime, false);
+      console.log(`[TIMING] moveTaskBranch completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        branchRootTask: {
+          id: bareId(task.id),
+          name: task.name
+        },
+        branchSize: branchTasks.length,
+        originalLocation: originalLocation,
+        newLocation: {
+          parentTaskId: newParent ? bareId(newParent.id) : null,
+          parentTaskName: newParent ? newParent.name : null,
+          containingProject: task.containingProject ? bareId(task.containingProject.id) : null,
+          projectName: task.containingProject ? task.containingProject.name : 'Inbox',
+          position: newParent ? Array.from(newParent.children).indexOf(task) : 
+                   (task.containingProject ? Array.from(task.containingProject.tasks).indexOf(task) : -1)
+        },
+        movedTasks: branchTasks.map(t => ({
+          id: bareId(t.id),
+          name: t.name,
+          depth: calculateTaskDepth(t) - calculateTaskDepth(task)
+        }))
+      };
+    } catch (error) {
+      console.log(`[ERROR] moveTaskBranch failed: ${error.message}`);
+      throw new Error(`Failed to move task branch: ${error.message}`);
+    }
+  };
+
+  lib.nestTasksAsHierarchy = params => {
+    const startTime = Date.now();
+    const taskIds = params.taskIds || [];
+    const hierarchyStructure = params.hierarchyStructure || [];
+    const parentTaskId = params.parentTaskId || null;
+    
+    if (!Array.isArray(taskIds) || taskIds.length === 0) {
+      throw new Error("taskIds parameter is required and must be a non-empty array");
+    }
+    
+    if (!Array.isArray(hierarchyStructure) || hierarchyStructure.length === 0) {
+      throw new Error("hierarchyStructure parameter is required and must be a non-empty array");
+    }
+    
+    try {
+      // Validate all tasks exist
+      const tasks = [];
+      for (const taskId of taskIds) {
+        const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+        if (!task) {
+          throw new Error(`Task not found: ${taskId}`);
+        }
+        tasks.push(task);
+      }
+
+      // Validate parent task if specified
+      let parentTask = null;
+      if (parentTaskId) {
+        parentTask = flattenedTasks.find(t => bareId(t.id) === parentTaskId);
+        if (!parentTask) {
+          throw new Error(`Parent task not found: ${parentTaskId}`);
+        }
+        
+        if (parentTask.completed) {
+          throw new Error("Cannot nest tasks under completed parent");
+        }
+        if (parentTask.dropDate) {
+          throw new Error("Cannot nest tasks under dropped parent");
+        }
+      }
+
+      // Process hierarchy structure
+      const processedTasks = [];
+      const taskMap = new Map();
+      
+      // Create map of tasks by ID for quick lookup
+      tasks.forEach(task => {
+        taskMap.set(bareId(task.id), task);
+      });
+
+      // Process each item in hierarchy structure
+      for (const item of hierarchyStructure) {
+        const { taskId, parentId, position } = item;
+        
+        if (!taskMap.has(taskId)) {
+          throw new Error(`Task ID in hierarchy structure not found in taskIds: ${taskId}`);
+        }
+        
+        const task = taskMap.get(taskId);
+        let targetParent = null;
+        
+        if (parentId) {
+          if (parentId === parentTaskId) {
+            targetParent = parentTask;
+          } else {
+            targetParent = taskMap.get(parentId);
+            if (!targetParent) {
+              throw new Error(`Parent task ID in hierarchy structure not found: ${parentId}`);
+            }
+          }
+        } else {
+          targetParent = parentTask; // Use specified parent or null for root level
+        }
+
+        // Store original location
+        const originalLocation = {
+          parentTaskId: task.parent ? bareId(task.parent.id) : null,
+          containingProject: task.containingProject ? bareId(task.containingProject.id) : null
+        };
+
+        // Determine insertion location and move the task
+        let insertionLocation;
+        if (targetParent) {
+          switch (position || 'ending') {
+            case 'beginning':
+              insertionLocation = targetParent.beginning;
+              break;
+            case 'ending':
+              insertionLocation = targetParent.ending;
+              break;
+            default:
+              insertionLocation = targetParent.ending;
+          }
+        } else {
+          // Moving to project root or inbox
+          if (task.containingProject) {
+            insertionLocation = task.containingProject.ending;
+          } else {
+            insertionLocation = document.inbox.ending;
+          }
+        }
+        
+        // Move the task using correct API
+        moveTasks([task], insertionLocation);
+
+        processedTasks.push({
+          id: bareId(task.id),
+          name: task.name,
+          originalLocation: originalLocation,
+          newLocation: {
+            parentTaskId: targetParent ? bareId(targetParent.id) : null,
+            parentTaskName: targetParent ? targetParent.name : null,
+            containingProject: task.containingProject ? bareId(task.containingProject.id) : null
+          },
+          position: position || 'ending'
+        });
+      }
+
+      // Invalidate caches
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('nestTasksAsHierarchy', startTime, false);
+      console.log(`[TIMING] nestTasksAsHierarchy completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        tasksProcessed: processedTasks.length,
+        parentTask: parentTask ? {
+          id: bareId(parentTask.id),
+          name: parentTask.name,
+          childCount: parentTask.children.length
+        } : null,
+        processedTasks: processedTasks,
+        hierarchyApplied: true
+      };
+    } catch (error) {
+      console.log(`[ERROR] nestTasksAsHierarchy failed: ${error.message}`);
+      throw new Error(`Failed to nest tasks as hierarchy: ${error.message}`);
+    }
+  };
+
+  lib.restructureTaskHierarchy = params => {
+    const startTime = Date.now();
+    const operations = params.operations || [];
+    const validateOnly = params.validateOnly !== undefined ? params.validateOnly : false;
+    const stopOnError = params.stopOnError !== undefined ? params.stopOnError : true;
+    
+    if (!Array.isArray(operations) || operations.length === 0) {
+      throw new Error("operations parameter is required and must be a non-empty array");
+    }
+    
+    try {
+      const results = [];
+      const errors = [];
+      const validationResults = [];
+
+      // First pass: validate all operations if requested
+      if (validateOnly) {
+        for (let i = 0; i < operations.length; i++) {
+          const operation = operations[i];
+          try {
+            const validation = validateOperation(operation, i);
+            validationResults.push(validation);
+          } catch (error) {
+            validationResults.push({
+              operationIndex: i,
+              operation: operation,
+              valid: false,
+              error: error.message
+            });
+          }
+        }
+        
+        return {
+          success: true,
+          validationOnly: true,
+          totalOperations: operations.length,
+          validOperations: validationResults.filter(v => v.valid).length,
+          invalidOperations: validationResults.filter(v => !v.valid).length,
+          validationResults: validationResults
+        };
+      }
+
+      // Execute operations
+      for (let i = 0; i < operations.length; i++) {
+        const operation = operations[i];
+        try {
+          let result;
+          
+          switch (operation.type) {
+            case 'move':
+              // Handle different parameter styles for move operations
+              let moveParams = {
+                taskId: operation.taskId,
+                position: operation.position,
+                includeSubtasks: operation.includeSubtasks
+              };
+              
+              // If newParentId is provided, find the parent and its project
+              if (operation.newParentId) {
+                const parentTask = flattenedTasks.find(t => bareId(t.id) === operation.newParentId);
+                if (!parentTask) {
+                  throw new Error(`Parent task not found: ${operation.newParentId}`);
+                }
+                moveParams.parentTaskId = operation.newParentId;
+                moveParams.targetProjectId = parentTask.containingProject ? bareId(parentTask.containingProject.id) : null;
+              } else {
+                // Use explicit targetProjectId and parentTaskId
+                moveParams.targetProjectId = operation.targetProjectId;
+                moveParams.parentTaskId = operation.parentTaskId;
+              }
+              
+              result = lib.moveTask(moveParams);
+              break;
+              
+            case 'moveBranch':
+              result = lib.moveTaskBranch({
+                taskId: operation.taskId,
+                newParentId: operation.newParentId,
+                position: operation.position,
+                siblingTaskId: operation.siblingTaskId
+              });
+              break;
+              
+            case 'createSubtask':
+              result = lib.createSubtask({
+                parentTaskId: operation.parentTaskId,
+                name: operation.name,
+                position: operation.position,
+                properties: operation.properties || {}
+              });
+              break;
+              
+            case 'flatten':
+              result = lib.flattenTaskHierarchy({
+                rootTaskId: operation.rootTaskId,
+                preserveOrder: operation.preserveOrder,
+                targetProjectId: operation.targetProjectId,
+                flattenTo: operation.flattenTo
+              });
+              break;
+              
+            case 'nest':
+              result = lib.nestTasksAsHierarchy({
+                taskIds: operation.taskIds,
+                hierarchyStructure: operation.hierarchyStructure,
+                parentTaskId: operation.parentTaskId
+              });
+              break;
+              
+            default:
+              throw new Error(`Unknown operation type: ${operation.type}`);
+          }
+          
+          results.push({
+            operationIndex: i,
+            operation: operation,
+            success: true,
+            result: result
+          });
+          
+        } catch (error) {
+          const errorInfo = {
+            operationIndex: i,
+            operation: operation,
+            success: false,
+            error: error.message
+          };
+          
+          errors.push(errorInfo);
+          results.push(errorInfo);
+          
+          if (stopOnError) {
+            console.log(`[ERROR] restructureTaskHierarchy stopped at operation ${i}: ${error.message}`);
+            break;
+          }
+        }
+      }
+
+      // Invalidate caches after all operations
+      invalidateOrganizationalCache('global', null);
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('restructureTaskHierarchy', startTime, false);
+      console.log(`[TIMING] restructureTaskHierarchy completed in ${processingTime}ms`);
+
+      return {
+        success: errors.length === 0 || !stopOnError,
+        totalOperations: operations.length,
+        successfulOperations: results.filter(r => r.success).length,
+        failedOperations: errors.length,
+        stoppedOnError: stopOnError && errors.length > 0,
+        results: results,
+        errors: errors.length > 0 ? errors : undefined
+      };
+      
+    } catch (error) {
+      console.log(`[ERROR] restructureTaskHierarchy failed: ${error.message}`);
+      throw new Error(`Failed to restructure task hierarchy: ${error.message}`);
+    }
+    
+    // Helper function to validate individual operations
+    function validateOperation(operation, index) {
+      if (!operation.type) {
+        throw new Error(`Operation ${index}: type is required`);
+      }
+      
+      switch (operation.type) {
+        case 'move':
+          if (!operation.taskId) {
+            throw new Error(`Operation ${index}: taskId is required for move operation`);
+          }
+          // Either newParentId or targetProjectId/parentTaskId should be provided
+          if (!operation.newParentId && !operation.targetProjectId && !operation.parentTaskId) {
+            throw new Error(`Operation ${index}: move operation requires either newParentId or targetProjectId/parentTaskId`);
+          }
+          break;
+          
+        case 'moveBranch':
+          if (!operation.taskId) {
+            throw new Error(`Operation ${index}: taskId is required for moveBranch operation`);
+          }
+          break;
+          
+        case 'createSubtask':
+          if (!operation.parentTaskId) {
+            throw new Error(`Operation ${index}: parentTaskId is required for createSubtask operation`);
+          }
+          if (!operation.name) {
+            throw new Error(`Operation ${index}: name is required for createSubtask operation`);
+          }
+          break;
+          
+        case 'flatten':
+          if (!operation.rootTaskId) {
+            throw new Error(`Operation ${index}: rootTaskId is required for flatten operation`);
+          }
+          break;
+          
+        case 'nest':
+          if (!operation.taskIds || !Array.isArray(operation.taskIds)) {
+            throw new Error(`Operation ${index}: taskIds array is required for nest operation`);
+          }
+          if (!operation.hierarchyStructure || !Array.isArray(operation.hierarchyStructure)) {
+            throw new Error(`Operation ${index}: hierarchyStructure array is required for nest operation`);
+          }
+          break;
+          
+        default:
+          throw new Error(`Operation ${index}: unknown operation type '${operation.type}'`);
+      }
+      
+      return {
+        operationIndex: index,
+        operation: operation,
+        valid: true
+      };
+    }
+  };
+
+  lib.previewHierarchyOperation = params => {
+    const startTime = Date.now();
+    const operation = params.operation;
+    
+    if (!operation || typeof operation !== 'object') {
+      throw new Error("operation parameter is required and must be an object");
+    }
+    
+    try {
+      const preview = {
+        operation: operation,
+        type: operation.type,
+        valid: false,
+        changes: [],
+        affectedTasks: [],
+        warnings: [],
+        estimatedImpact: {
+          tasksAffected: 0,
+          hierarchyLevelsChanged: 0,
+          projectsAffected: 0
+        }
+      };
+
+      // Validate and analyze the operation
+      switch (operation.type) {
+        case 'move':
+          const moveAnalysis = analyzeTaskMove(operation);
+          preview.valid = moveAnalysis.valid;
+          preview.changes = moveAnalysis.changes;
+          preview.affectedTasks = moveAnalysis.affectedTasks;
+          preview.warnings = moveAnalysis.warnings;
+          preview.estimatedImpact = moveAnalysis.estimatedImpact;
+          break;
+          
+        case 'moveBranch':
+          const branchAnalysis = analyzeTaskBranchMove(operation);
+          preview.valid = branchAnalysis.valid;
+          preview.changes = branchAnalysis.changes;
+          preview.affectedTasks = branchAnalysis.affectedTasks;
+          preview.warnings = branchAnalysis.warnings;
+          preview.estimatedImpact = branchAnalysis.estimatedImpact;
+          break;
+          
+        case 'flatten':
+          const flattenAnalysis = analyzeFlattenOperation(operation);
+          preview.valid = flattenAnalysis.valid;
+          preview.changes = flattenAnalysis.changes;
+          preview.affectedTasks = flattenAnalysis.affectedTasks;
+          preview.warnings = flattenAnalysis.warnings;
+          preview.estimatedImpact = flattenAnalysis.estimatedImpact;
+          break;
+          
+        case 'nest':
+          const nestAnalysis = analyzeNestOperation(operation);
+          preview.valid = nestAnalysis.valid;
+          preview.changes = nestAnalysis.changes;
+          preview.affectedTasks = nestAnalysis.affectedTasks;
+          preview.warnings = nestAnalysis.warnings;
+          preview.estimatedImpact = nestAnalysis.estimatedImpact;
+          break;
+          
+        default:
+          preview.valid = false;
+          preview.warnings.push(`Unknown operation type: ${operation.type}`);
+      }
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('previewHierarchyOperation', startTime, false);
+      console.log(`[TIMING] previewHierarchyOperation completed in ${processingTime}ms`);
+
+      return preview;
+      
+    } catch (error) {
+      console.log(`[ERROR] previewHierarchyOperation failed: ${error.message}`);
+      throw new Error(`Failed to preview hierarchy operation: ${error.message}`);
+    }
+    
+    // Helper functions for analysis
+    function analyzeTaskMove(operation) {
+      const result = {
+        valid: false,
+        changes: [],
+        affectedTasks: [],
+        warnings: [],
+        estimatedImpact: { tasksAffected: 1, hierarchyLevelsChanged: 0, projectsAffected: 0 }
+      };
+      
+      try {
+        const task = flattenedTasks.find(t => bareId(t.id) === operation.taskId);
+        if (!task) {
+          result.warnings.push(`Task not found: ${operation.taskId}`);
+          return result;
+        }
+        
+        result.affectedTasks.push({
+          id: bareId(task.id),
+          name: task.name,
+          currentLocation: {
+            project: task.containingProject ? task.containingProject.name : 'Inbox',
+            parent: task.parent ? task.parent.name : null
+          }
+        });
+        
+        result.changes.push(`Move task "${task.name}" to new location`);
+        result.valid = true;
+        
+        if (operation.targetProjectId && task.containingProject && 
+            bareId(task.containingProject.id) !== operation.targetProjectId) {
+          result.estimatedImpact.projectsAffected = 2;
+        }
+        
+      } catch (error) {
+        result.warnings.push(error.message);
+      }
+      
+      return result;
+    }
+    
+    function analyzeTaskBranchMove(operation) {
+      const result = {
+        valid: false,
+        changes: [],
+        affectedTasks: [],
+        warnings: [],
+        estimatedImpact: { tasksAffected: 0, hierarchyLevelsChanged: 0, projectsAffected: 0 }
+      };
+      
+      try {
+        const task = flattenedTasks.find(t => bareId(t.id) === operation.taskId);
+        if (!task) {
+          result.warnings.push(`Task not found: ${operation.taskId}`);
+          return result;
+        }
+        
+        // Count all tasks in the branch
+        const countBranch = (currentTask) => {
+          let count = 1;
+          for (const child of currentTask.children) {
+            count += countBranch(child);
+          }
+          return count;
+        };
+        
+        const branchSize = countBranch(task);
+        result.estimatedImpact.tasksAffected = branchSize;
+        
+        result.affectedTasks.push({
+          id: bareId(task.id),
+          name: task.name,
+          type: 'branch root',
+          branchSize: branchSize
+        });
+        
+        result.changes.push(`Move entire task branch starting with "${task.name}" (${branchSize} tasks)`);
+        result.valid = true;
+        
+      } catch (error) {
+        result.warnings.push(error.message);
+      }
+      
+      return result;
+    }
+    
+    function analyzeFlattenOperation(operation) {
+      const result = {
+        valid: false,
+        changes: [],
+        affectedTasks: [],
+        warnings: [],
+        estimatedImpact: { tasksAffected: 0, hierarchyLevelsChanged: 0, projectsAffected: 0 }
+      };
+      
+      try {
+        const rootTask = flattenedTasks.find(t => bareId(t.id) === operation.rootTaskId);
+        if (!rootTask) {
+          result.warnings.push(`Root task not found: ${operation.rootTaskId}`);
+          return result;
+        }
+        
+        // Count descendant tasks
+        const countDescendants = (task, depth = 0) => {
+          let count = 0;
+          for (const child of task.children) {
+            count++;
+            count += countDescendants(child, depth + 1);
+          }
+          return count;
+        };
+        
+        const descendantCount = countDescendants(rootTask);
+        result.estimatedImpact.tasksAffected = descendantCount;
+        
+        if (descendantCount > 0) {
+          result.changes.push(`Flatten ${descendantCount} tasks from hierarchy under "${rootTask.name}"`);
+          result.valid = true;
+        } else {
+          result.warnings.push("No descendant tasks to flatten");
+        }
+        
+      } catch (error) {
+        result.warnings.push(error.message);
+      }
+      
+      return result;
+    }
+    
+    function analyzeNestOperation(operation) {
+      const result = {
+        valid: false,
+        changes: [],
+        affectedTasks: [],
+        warnings: [],
+        estimatedImpact: { tasksAffected: 0, hierarchyLevelsChanged: 0, projectsAffected: 0 }
+      };
+      
+      try {
+        if (!operation.taskIds || !Array.isArray(operation.taskIds)) {
+          result.warnings.push("taskIds is required and must be an array");
+          return result;
+        }
+        
+        result.estimatedImpact.tasksAffected = operation.taskIds.length;
+        result.changes.push(`Reorganize ${operation.taskIds.length} tasks into new hierarchy`);
+        
+        // Validate all tasks exist
+        for (const taskId of operation.taskIds) {
+          const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+          if (!task) {
+            result.warnings.push(`Task not found: ${taskId}`);
+          } else {
+            result.affectedTasks.push({
+              id: bareId(task.id),
+              name: task.name
+            });
+          }
+        }
+        
+        result.valid = result.warnings.length === 0;
+        
+      } catch (error) {
+        result.warnings.push(error.message);
+      }
+      
+      return result;
     }
   };
 
