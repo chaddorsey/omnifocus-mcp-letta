@@ -3780,6 +3780,263 @@
       throw new Error(`Failed to set project properties: ${error.message}`);
     }
   };
+  
+  // ===== TASK-TO-PROJECT CONVERSION METHODS (Task 4-5) =====
+  
+  lib.convertTaskToProject = params => {
+    const startTime = Date.now();
+    
+    if (!params.taskId || typeof params.taskId !== 'string') {
+      throw new Error("Task ID is required and must be a string");
+    }
+    
+    const taskId = params.taskId;
+    const folderId = params.folderId; // null for library root
+    const position = params.position; // number for position within target
+    const preserveSubtasks = params.preserveSubtasks !== false; // default to true
+    
+    try {
+      // Find the task to convert
+      const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}`);
+      }
+      
+      // Store original task information
+      const originalTaskInfo = {
+        id: bareId(task.id),
+        name: task.name,
+        note: task.note,
+        flagged: task.flagged,
+        dueDate: task.dueDate,
+        deferDate: task.deferDate,
+        estimatedMinutes: task.estimatedMinutes,
+        tags: Array.from(task.tags).map(t => bareId(t.id)),
+        containingProject: task.containingProject ? bareId(task.containingProject.id) : null,
+        subtaskCount: task.children.length
+      };
+      
+      console.log(`[INFO] convertTaskToProject: Converting task "${task.name}" with ${originalTaskInfo.subtaskCount} subtasks`);
+      
+      let insertionLocation = null;
+      
+      // Determine insertion location
+      if (folderId) {
+        // Create in specific folder
+        const targetFolder = flattenedSections.find(f => 
+          f.constructor.name === 'Folder' && bareId(f.id) === folderId
+        );
+        
+        if (!targetFolder) {
+          throw new Error(`Target folder not found: ${folderId}`);
+        }
+        
+        if (typeof position === 'number') {
+          // Position within target folder
+          const folderProjects = Array.from(targetFolder.projects);
+          if (position >= 0 && position < folderProjects.length) {
+            insertionLocation = folderProjects[position].before;
+          } else if (position >= folderProjects.length) {
+            insertionLocation = targetFolder.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${folderProjects.length}`);
+          }
+        } else {
+          // Default to end of target folder
+          insertionLocation = targetFolder.ending;
+        }
+      } else {
+        // Create in library root
+        if (typeof position === 'number') {
+          // Position within library
+          const libraryProjects = Array.from(library).filter(item => 
+            item.constructor.name === 'Project'
+          );
+          if (position >= 0 && position < libraryProjects.length) {
+            insertionLocation = libraryProjects[position].before;
+          } else if (position >= libraryProjects.length) {
+            insertionLocation = library.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${libraryProjects.length}`);
+          }
+        } else {
+          // Default to end of library
+          insertionLocation = library.ending;
+        }
+      }
+      
+      // Convert the task to project using the global convertTasksToProjects function
+      const newProjects = convertTasksToProjects([task], insertionLocation);
+      
+      if (!newProjects || newProjects.length === 0) {
+        throw new Error("Task conversion failed - no project was created");
+      }
+      
+      const newProject = newProjects[0];
+      
+      // The conversion preserves most properties automatically, but let's verify
+      // and ensure tags are preserved (if they weren't automatically)
+      if (originalTaskInfo.tags.length > 0) {
+        const currentTags = Array.from(newProject.tags).map(t => bareId(t.id));
+        const missingTags = originalTaskInfo.tags.filter(tagId => !currentTags.includes(tagId));
+        
+        // Add any missing tags
+        for (const tagId of missingTags) {
+          const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+          if (tag) {
+            newProject.addTag(tag);
+            console.log(`[INFO] convertTaskToProject: Added missing tag "${tag.name}" to project`);
+          }
+        }
+      }
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('project', bareId(newProject.id));
+      if (originalTaskInfo.containingProject) {
+        invalidateOrganizationalCache('project', originalTaskInfo.containingProject);
+      }
+      if (folderId) {
+        invalidateOrganizationalCache('folder', folderId);
+      }
+      invalidateOrganizationalCache('global', null); // Global cache clear for conversion
+      
+      const result = {
+        projectId: bareId(newProject.id),
+        projectName: newProject.name,
+        folderId: newProject.parentFolder ? bareId(newProject.parentFolder.id) : null,
+        folderName: newProject.parentFolder ? newProject.parentFolder.name : null,
+        converted: true,
+        originalTaskInfo: originalTaskInfo,
+        preservedSubtasks: preserveSubtasks,
+        taskCount: newProject.flattenedTasks.length,
+        status: newProject.status.name,
+        flagged: newProject.flagged,
+        dueDate: newProject.dueDate ? newProject.dueDate.toISOString() : null,
+        deferDate: newProject.deferDate ? newProject.deferDate.toISOString() : null,
+        estimatedMinutes: newProject.estimatedMinutes,
+        note: newProject.note || "",
+        tagIds: Array.from(newProject.tags).map(t => bareId(t.id))
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('convertTaskToProject', startTime, false);
+      console.log(`[TIMING] convertTaskToProject completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] convertTaskToProject failed: ${error.message}`);
+      throw new Error(`Failed to convert task to project: ${error.message}`);
+    }
+  };
+  
+  lib.validateTaskConversion = params => {
+    const taskId = params.taskId;
+    const folderId = params.folderId;
+    
+    if (!taskId || typeof taskId !== 'string') {
+      return { valid: false, error: "Task ID is required and must be a string" };
+    }
+    
+    // Check if task exists
+    const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+    if (!task) {
+      return { valid: false, error: `Task not found: ${taskId}` };
+    }
+    
+    // Check if task is already a project root task
+    if (task.containingProject && task.containingProject.task === task) {
+      return { valid: false, error: "Task is already a project root task and cannot be converted" };
+    }
+    
+    // Check if target folder exists (if specified)
+    if (folderId) {
+      const targetFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === folderId
+      );
+      if (!targetFolder) {
+        return { valid: false, error: `Target folder not found: ${folderId}` };
+      }
+    }
+    
+    // Check for potential name conflicts
+    const projectName = task.name;
+    const existingProject = flattenedProjects.find(p => p.name === projectName);
+    const warnings = [];
+    
+    if (existingProject) {
+      warnings.push(`A project with the name "${projectName}" already exists`);
+    }
+    
+    // Gather information about the task
+    const subtasks = Array.from(task.children);
+    const hasComplexRelationships = task.parent !== null || task.dependsOn.length > 0 || task.dependedUponBy.length > 0;
+    
+    return {
+      valid: true,
+      taskName: task.name,
+      subtaskCount: subtasks.length,
+      hasSubtasks: subtasks.length > 0,
+      hasComplexRelationships: hasComplexRelationships,
+      currentProjectId: task.containingProject ? bareId(task.containingProject.id) : null,
+      targetFolderId: folderId || null,
+      warnings: warnings.length > 0 ? warnings : undefined,
+      taskInfo: {
+        id: bareId(task.id),
+        name: task.name,
+        note: task.note || "",
+        flagged: task.flagged,
+        completed: task.completed,
+        dueDate: task.dueDate ? task.dueDate.toISOString() : null,
+        deferDate: task.deferDate ? task.deferDate.toISOString() : null,
+        estimatedMinutes: task.estimatedMinutes,
+        tagCount: task.tags.length,
+        parentTaskId: task.parent ? bareId(task.parent.id) : null
+      }
+    };
+  };
+  
+  lib.getTaskSubtasks = params => {
+    const taskId = params.taskId;
+    
+    if (!taskId) {
+      throw new Error("taskId parameter is required");
+    }
+    
+    const task = flattenedTasks.find(t => bareId(t.id) === taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+    
+    const directSubtasks = Array.from(task.children);
+    const allSubtasks = Array.from(task.flattenedChildren);
+    
+    return {
+      taskId: bareId(task.id),
+      taskName: task.name,
+      directSubtaskCount: directSubtasks.length,
+      totalSubtaskCount: allSubtasks.length,
+      directSubtasks: directSubtasks.map(subtask => ({
+        id: bareId(subtask.id),
+        name: subtask.name,
+        completed: subtask.completed,
+        flagged: subtask.flagged,
+        hasSubtasks: subtask.children.length > 0,
+        dueDate: subtask.dueDate ? subtask.dueDate.toISOString() : null,
+        note: subtask.note || ""
+      })),
+      allSubtasks: allSubtasks.map(subtask => ({
+        id: bareId(subtask.id),
+        name: subtask.name,
+        completed: subtask.completed,
+        flagged: subtask.flagged,
+        parentTaskId: subtask.parent ? bareId(subtask.parent.id) : null,
+        depth: subtask.parent === task ? 1 : Array.from(subtask.ancestors()).length - Array.from(task.ancestors()).length - 1,
+        dueDate: subtask.dueDate ? subtask.dueDate.toISOString() : null,
+        note: subtask.note || ""
+      }))
+    };
+  };
 
   lib.request = raw => {
     let msg;

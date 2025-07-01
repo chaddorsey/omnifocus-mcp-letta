@@ -640,6 +640,46 @@ server.tool(
   }
 );
 
+server.tool(
+  "convertTaskToProject",
+  "Convert an existing task into a project with optional folder placement and subtask preservation",
+  {
+    taskId: z.string().describe("Task UUID to convert to project"),
+    folderId: z.string().optional().describe("Target folder UUID for new project (omit for library root)"),
+    position: z.number().int().min(0).optional().describe("Position within target folder or library (0-based index)"),
+    preserveSubtasks: z.boolean().optional().describe("Whether to preserve existing subtasks as project tasks (default: true)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "convertTaskToProject", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateTaskConversion",
+  "Validate task-to-project conversion before execution, checking for constraints and potential issues",
+  {
+    taskId: z.string().describe("Task UUID to validate for conversion"),
+    folderId: z.string().optional().describe("Target folder UUID (omit for library root)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateTaskConversion", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "getTaskSubtasks",
+  "Get detailed information about all subtasks of a specific task",
+  {
+    taskId: z.string().describe("Task UUID to get subtasks for")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "getTaskSubtasks", args });
+    return asJsonText(result);
+  }
+);
+
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 
 server.tool(
