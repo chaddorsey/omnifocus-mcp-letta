@@ -249,6 +249,32 @@
     return false;
   }
 
+  // Date and status helper functions for advanced filtering
+  function isToday(date) {
+    if (!date) return false;
+    const today = new Date();
+    return date.toDateString() === today.toDateString();
+  }
+
+  function isOverdue(dueDate) {
+    if (!dueDate) return false;
+    return dueDate < new Date();
+  }
+
+  function isDueSoon(dueDate, days) {
+    if (!dueDate) return false;
+    const soonDate = new Date();
+    soonDate.setDate(soonDate.getDate() + days);
+    return dueDate <= soonDate && dueDate >= new Date();
+  }
+
+  function isAvailableNow(task) {
+    // Available if not completed, not dropped, and not deferred
+    if (task.completed || !task.effectiveActive) return false;
+    if (task.deferDate && task.deferDate > new Date()) return false;
+    return true;
+  }
+
   function serializeTask(t) {
     return {
       id:        bareId(t.id),
@@ -431,6 +457,49 @@
       if (params.blocked !== undefined) {
         const isBlocked = t.taskStatus === Task.Status.Blocked;
         if (params.blocked !== isBlocked) continue;
+      }
+      
+      // Advanced metadata filters - added for Task 1-20
+      // Time estimate filters
+      if (params.hasEstimate !== undefined) {
+        const hasEst = t.estimatedMinutes && t.estimatedMinutes > 0;
+        if (hasEst !== params.hasEstimate) continue;
+      }
+      if (params.minEstimate !== undefined) {
+        if (!t.estimatedMinutes || t.estimatedMinutes < params.minEstimate) continue;
+      }
+      if (params.maxEstimate !== undefined) {
+        if (t.estimatedMinutes && t.estimatedMinutes > params.maxEstimate) continue;
+      }
+      
+      // Content-based filters
+      if (params.hasNotes !== undefined) {
+        const hasNotes = t.note && t.note.trim().length > 0;
+        if (hasNotes !== params.hasNotes) continue;
+      }
+      if (params.hasDueDate !== undefined) {
+        const hasDue = !!t.dueDate;
+        if (hasDue !== params.hasDueDate) continue;
+      }
+      if (params.hasDeferDate !== undefined) {
+        const hasDefer = !!t.deferDate;
+        if (hasDefer !== params.hasDeferDate) continue;
+      }
+      
+      // Advanced date-based filters using helper functions
+      if (params.isOverdue !== undefined) {
+        if (isOverdue(t.dueDate) !== params.isOverdue) continue;
+      }
+      if (params.isDueToday !== undefined) {
+        if (isToday(t.dueDate) !== params.isDueToday) continue;
+      }
+      if (params.isDueSoon !== undefined) {
+        if (!isDueSoon(t.dueDate, params.isDueSoon)) continue;
+      }
+      
+      // Availability filter using helper function
+      if (params.isAvailable !== undefined) {
+        if (isAvailableNow(t) !== params.isAvailable) continue;
       }
       
       // Exclusion filters - apply after all other filters for efficiency
@@ -1260,7 +1329,18 @@
       maxResults,
       excludeProjectIds: Array.from(excludeProjectSet).sort(),
       excludeTagIds: Array.from(excludeTagSet).sort(),
-      excludeFolderIds: Array.from(excludeFolderSet).sort()
+      excludeFolderIds: Array.from(excludeFolderSet).sort(),
+      // Advanced metadata filter parameters - Task 1-20
+      hasEstimate: params.hasEstimate,
+      minEstimate: params.minEstimate,
+      maxEstimate: params.maxEstimate,
+      hasNotes: params.hasNotes,
+      hasDueDate: params.hasDueDate,
+      hasDeferDate: params.hasDeferDate,
+      isOverdue: params.isOverdue,
+      isDueToday: params.isDueToday,
+      isDueSoon: params.isDueSoon,
+      isAvailable: params.isAvailable
     }, 'query');
     
     const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.queryDataTTL);
@@ -1315,7 +1395,61 @@
       });
     }
     
-    // Apply exclusion filters after status filtering but before search matching
+    // Apply advanced metadata filters - added for Task 1-20
+    if (params.hasEstimate !== undefined || params.minEstimate !== undefined || 
+        params.maxEstimate !== undefined || params.hasNotes !== undefined ||
+        params.hasDueDate !== undefined || params.hasDeferDate !== undefined ||
+        params.isOverdue !== undefined || params.isDueToday !== undefined ||
+        params.isDueSoon !== undefined || params.isAvailable !== undefined) {
+      
+      searchTasks = searchTasks.filter(task => {
+        // Time estimate filters
+        if (params.hasEstimate !== undefined) {
+          const hasEst = task.estimatedMinutes && task.estimatedMinutes > 0;
+          if (hasEst !== params.hasEstimate) return false;
+        }
+        if (params.minEstimate !== undefined) {
+          if (!task.estimatedMinutes || task.estimatedMinutes < params.minEstimate) return false;
+        }
+        if (params.maxEstimate !== undefined) {
+          if (task.estimatedMinutes && task.estimatedMinutes > params.maxEstimate) return false;
+        }
+        
+        // Content-based filters
+        if (params.hasNotes !== undefined) {
+          const hasNotes = task.note && task.note.trim().length > 0;
+          if (hasNotes !== params.hasNotes) return false;
+        }
+        if (params.hasDueDate !== undefined) {
+          const hasDue = !!task.dueDate;
+          if (hasDue !== params.hasDueDate) return false;
+        }
+        if (params.hasDeferDate !== undefined) {
+          const hasDefer = !!task.deferDate;
+          if (hasDefer !== params.hasDeferDate) return false;
+        }
+        
+        // Advanced date-based filters using helper functions
+        if (params.isOverdue !== undefined) {
+          if (isOverdue(task.dueDate) !== params.isOverdue) return false;
+        }
+        if (params.isDueToday !== undefined) {
+          if (isToday(task.dueDate) !== params.isDueToday) return false;
+        }
+        if (params.isDueSoon !== undefined) {
+          if (!isDueSoon(task.dueDate, params.isDueSoon)) return false;
+        }
+        
+        // Availability filter using helper function
+        if (params.isAvailable !== undefined) {
+          if (isAvailableNow(task) !== params.isAvailable) return false;
+        }
+        
+        return true;
+      });
+    }
+    
+    // Apply exclusion filters after all filtering but before search matching
     if (excludeProjectSet.size > 0 || excludeTagSet.size > 0 || excludeFolderSet.size > 0) {
       searchTasks = searchTasks.filter(task => {
         // Project exclusion check - use Set for O(1) lookup

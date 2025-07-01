@@ -27,7 +27,7 @@ This document lists all tasks associated with PBI 1.
 | 1-17    | [Enhance searchTasks with queryTasks filter integration](./1-17.md) | Proposed | Add date, duration, and status filters to searchTasks for unified querying |
 | 1-18    | [Implement universalQuery unified method](./1-18.md) | Proposed | Create single method combining search and filtering with optimized performance |
 | 1-19    | [Fix task projectID null issue using containingProject](./1-19.md) | Done | Replace t.project with t.containingProject in task serialization to fix null projectID issues |
-| 1-20    | [Add advanced status and metadata filtering](./1-20.md) | Proposed | Implement hasEstimate, hasNotes, isOverdue, isDueToday filtering capabilities |
+| 1-20    | [Add advanced status and metadata filtering](./1-20.md) | Done | Implement hasEstimate, hasNotes, isOverdue, isDueToday filtering capabilities |
 | 1-21    | [Fix searchTasks projectId filter bug](./1-21.md) | Done | Fix conditional logic in searchTasks to properly filter by projectId parameter |
 
 ## Enhancement Phases
