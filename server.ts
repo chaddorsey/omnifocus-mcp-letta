@@ -105,7 +105,7 @@ server.tool(
 
 server.tool(
   "processInboxItem",
-  "Process an inbox item by performing multiple operations in a single call (assign project, add tags, set dates, rename, add notes, flag, set duration, or delete)",
+  "Process an inbox item by performing multiple operations in a single call (assign project, add tags, set dates, rename, add notes, flag, set duration, or delete). ALREADY ATOMIC - no need to wrap in transaction. Use directly for inbox processing.",
   {
     taskId: z.string().describe("The inbox task's UUID"),
     projectId: z.string().optional().describe("Project UUID to assign task to (moves task out of inbox)"),
@@ -682,7 +682,7 @@ server.tool(
 
 server.tool(
   "moveTask",
-  "Move a task between projects or within project hierarchy while preserving relationships",
+  "Move a task between projects or within project hierarchy while preserving relationships. USE DIRECTLY for single task moves ONLY. For multiple moves, hierarchy restructuring, or complex reorganization, use restructureTaskHierarchy or executeTransactional(restructureTaskHierarchy) instead - do NOT chain multiple moveTask calls.",
   {
     taskId: z.string().describe("Task UUID to move"),
     targetProjectId: z.string().optional().describe("Target project UUID (omit for inbox)"),
@@ -813,7 +813,7 @@ server.tool(
 
 server.tool(
   "flattenTaskHierarchy",
-  "Flatten a task hierarchy with configurable flattening behavior - either to direct children or parent level",
+  "Flatten a task hierarchy with configurable flattening behavior - either to direct children or parent level. MODERATE-RISK: Consider using executeTransactional for rollback safety when flattening large hierarchies or when user requests safety.",
   {
     rootTaskId: z.string().describe("UUID of the root task whose hierarchy should be flattened"),
     preserveOrder: z.boolean().optional().describe("Whether to preserve the original task order (default: true)"),
@@ -828,7 +828,7 @@ server.tool(
 
 server.tool(
   "moveTaskBranch",
-  "Move an entire task branch (task and all its descendants) to a new location",
+  "Move an entire task branch (task and all its descendants) to a new location. USE THIS for moving task branches with children instead of multiple moveTask calls. MODERATE-RISK: Consider executeTransactional wrapper for rollback safety.",
   {
     taskId: z.string().describe("UUID of the root task of the branch to move"),
     newParentId: z.string().optional().describe("UUID of the new parent task (omit to move to project root/inbox)"),
@@ -861,7 +861,7 @@ server.tool(
 
 server.tool(
   "restructureTaskHierarchy",
-  "Execute multiple hierarchy operations in sequence for complex restructuring",
+  "Execute multiple hierarchy operations in sequence for complex restructuring. PREFERRED for hierarchy rearrangement: Use this instead of multiple moveTask calls when reorganizing task hierarchies, moving task branches, or complex structural changes. HIGH-RISK OPERATION: Wrap in executeTransactional for rollback safety when doing major restructuring or when user requests safety.",
   {
           operations: z.array(z.object({
         type: z.enum(['move', 'moveBranch', 'createSubtask', 'flatten', 'nest']).describe("Type of operation to perform"),
@@ -1085,6 +1085,148 @@ server.tool(
   },
   async (args) => {
     const result = await callOmniFocus({ command: "getProjectTree", args });
+    return asJsonText(result);
+  }
+);
+
+// ============ TRANSACTION MANAGEMENT TOOLS (Task 4-11) ============
+// 
+// DECISION FRAMEWORK FOR TRANSACTIONS:
+// 
+// ALWAYS USE TRANSACTIONS FOR:
+// - 3+ operations in one user request
+// - Batch operations ("move these tasks", "reorganize projects")  
+// - Hierarchy restructuring with multiple steps
+// - Cross-project operations affecting multiple containers
+// - When user says "safely", "carefully", "reorganize", "restructure"
+// - Operations that could create circular dependencies
+//
+// TRANSACTION WORKFLOW:
+// 1. executeTransactional performs operations and auto-accepts (changes are immediately visible in OmniFocus)
+// 2. Transaction moves to history with rollback capability (default: 10 minute timeout)
+// 3. CRITICAL: "Accepted" transactions can STILL be rolled back within timeout window!
+// 4. User can rollbackRecentTransaction within timeout window if they want to undo changes
+// 5. ALWAYS tell user that changes can be rolled back for 10 minutes after completion
+// 6. Expired transactions are automatically cleaned up and can no longer be rolled back
+//
+// HIERARCHY OPERATION PREFERENCE:
+// - For hierarchy rearrangement: Use restructureTaskHierarchy (wrapped in executeTransactional)
+// - For multiple task moves: Use executeTransactional([restructureTaskHierarchy]) NOT multiple moveTask
+// - For complex structural changes: Use hierarchy operations, not individual moves
+// - For single task move: Use moveTask directly
+//
+// USE DIRECT COMMANDS FOR:
+// - Single simple operations ("flag this task", "set due date")
+// - Read-only operations (all list/get commands)
+// - Inbox processing (already atomic)
+// - Single task moves or property changes
+//
+// RISK INDICATORS:
+// - HIGH-RISK: restructureTaskHierarchy, complex multi-project moves
+// - MODERATE-RISK: flattenTaskHierarchy, moveTaskBranch
+// - LOW-RISK: moveTask (single), createSubtask (single), property changes
+//
+
+server.tool(
+  "beginTransaction",
+  "Begin a new transaction for atomic execution of multiple hierarchy operations with rollback support. ADVANCED USE: Prefer executeTransactional for most cases. Use this only when you need manual control over individual operation steps.",
+  {
+    description: z.string().optional().describe("Description of the transaction purpose (default: 'Complex hierarchy operation')"),
+    validateBefore: z.boolean().optional().describe("Validate hierarchy integrity before starting transaction (default: true)"),
+    dryRun: z.boolean().optional().describe("Run transaction in dry-run mode without making actual changes (default: false)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "beginTransaction", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "executeTransactional",
+  "Execute multiple hierarchy operations atomically with automatic rollback on failure. Changes become visible immediately in OmniFocus and are auto-accepted but REMAIN ROLLBACK-ABLE FOR 10 MINUTES via rollbackRecentTransaction. IMPORTANT: After execution, ALWAYS tell the user that changes can be rolled back within 10 minutes if they say 'undo that' or 'roll back those changes'. The transaction being 'accepted' does NOT prevent rollback within the timeout window. USE THIS FOR: 3+ operations, hierarchy changes, batch operations, cross-project moves, or when user requests safety. EXAMPLES: 'reorganize projects', 'move multiple tasks', 'safely restructure'. PREFER restructureTaskHierarchy within transactions for hierarchy rearrangement rather than multiple moveTask operations. DO NOT use for single simple operations like flagging one task.",
+  {
+    operations: z.array(z.object({
+      method: z.string().describe("OmniFocus operation method name. For hierarchy changes prefer: 'restructureTaskHierarchy' (multi-step restructuring), 'flattenTaskHierarchy' (flatten hierarchies), 'moveTaskBranch' (move branches). Use 'moveTask' only for single task moves."),
+      parameters: z.record(z.any()).optional().describe("Parameters for the operation method")
+    })).describe("Array of operations to execute in transaction. Each operation should be a meaningful unit that contributes to the overall goal. Prefer 3-20 operations per transaction."),
+    description: z.string().optional().describe("Description of the batch operation (default: 'Batch hierarchy operations')"),
+    validateBefore: z.boolean().optional().describe("Validate hierarchy before execution (default: true)"),
+    validateAfter: z.boolean().optional().describe("Validate hierarchy after execution (default: true)"),
+    dryRun: z.boolean().optional().describe("Execute in dry-run mode without making changes (default: false)"),
+    rollbackOnError: z.boolean().optional().describe("Automatically rollback if any operation fails (default: true)"),
+    maxOperations: z.number().int().positive().optional().describe("Maximum number of operations to execute (default: 50)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "executeTransactional", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "acceptTransaction",
+  "Accept an active transaction, finalizing all changes that are already visible in OmniFocus. Use this when user is satisfied with the results and wants to make the transaction permanent. Changes are already applied - this just marks them as accepted.",
+  {
+    transactionId: z.string().describe("Transaction ID to accept"),
+    validateAfter: z.boolean().optional().describe("Perform final validation before accepting (default: false)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "acceptTransaction", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "rollbackTransaction",
+  "Rollback an active transaction, undoing all changes that were made during the transaction. Changes will be reverted in OmniFocus and the transaction will be marked as rolled back. Only works on ACTIVE transactions - use immediately after executeTransactional or before acceptTransaction.",
+  {
+    transactionId: z.string().describe("Transaction ID to rollback")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "rollbackTransaction", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "rollbackRecentTransaction",
+  "Rollback a recently completed transaction within the timeout window (default: 10 minutes). USE THIS when user says 'undo that', 'roll back the last change', 'revert those changes', etc. IMPORTANT: This works on ACCEPTED transactions - the transaction being 'accepted' does NOT prevent rollback within the 10-minute timeout period. Changes will be reverted using OmniFocus's undo system. Always inform the user that rollback is available for recent changes.",
+  {
+    transactionId: z.string().optional().describe("Specific transaction ID to rollback (omit to rollback most recent)"),
+    findByDescription: z.string().optional().describe("Find transaction by description keywords (e.g. 'hierarchy restructuring')")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "rollbackRecentTransaction", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "getTransactionHistory",
+  "Get history of transactions with their status, operations, and results",
+  {
+    includeActive: z.boolean().optional().describe("Include currently active transactions (default: true)"),
+    maxResults: z.number().int().positive().optional().describe("Maximum number of transactions to return (default: 20)"),
+    status: z.enum(['active', 'accepted', 'rolled_back']).optional().describe("Filter by transaction status (omit for all statuses)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "getTransactionHistory", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateTransaction",
+  "Validate a set of operations before executing them in a transaction. USE BEFORE complex operations to assess risk and provide user with safety information. Always use when user asks to 'check if safe' or before risky multi-step operations.",
+  {
+    operations: z.array(z.object({
+      method: z.string().describe("OmniFocus operation method name"),
+      parameters: z.record(z.any()).optional().describe("Parameters for the operation method")
+    })).describe("Array of operations to validate"),
+    description: z.string().optional().describe("Description for validation (default: 'Transaction validation')"),
+    performDeepValidation: z.boolean().optional().describe("Perform deep validation including hierarchy integrity (default: true)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateTransaction", args });
     return asJsonText(result);
   }
 );

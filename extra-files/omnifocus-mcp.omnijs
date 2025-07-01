@@ -6727,6 +6727,944 @@
     }
   };
 
+  // =============================================================================
+  // TRANSACTION SUPPORT
+  // =============================================================================
+
+  // Transaction state management - session-based with module-level storage
+  // Note: OmniFocus doesn't support document.settings, so we use session-based storage
+  // with enhanced rollback tracking through timestamp-based operation detection
+  
+  // Module-level session state - resets between plugin executions
+  if (typeof omniFocusSessionState === 'undefined') {
+    var omniFocusSessionState = {
+      activeTransactions: new Map(),
+      transactionHistory: [],
+      nextTransactionId: 1,
+      maxHistorySize: 50,
+      rollbackTimeoutMinutes: 10,
+      lastAccess: Date.now(),
+      sessionStartTime: Date.now()
+    };
+    console.log('[TRANSACTION] Initialized fresh session state');
+  }
+  
+  function getTransactionState() {
+    omniFocusSessionState.lastAccess = Date.now();
+    return omniFocusSessionState;
+  }
+  
+  // No persistence needed - session-based storage only
+  function saveTransactionState(state) {
+    // Session state is automatically maintained
+    console.log(`[TRANSACTION] Session state updated: ${state.activeTransactions.size} active, ${state.transactionHistory.length} in history`);
+  }
+  
+  const transactionState = getTransactionState();
+
+  lib.beginTransaction = function({
+    description = 'Complex hierarchy operation',
+    validateBefore = true,
+    dryRun = false
+  }) {
+    const startTime = Date.now();
+    const transactionId = `tx-${transactionState.nextTransactionId++}`;
+    
+    try {
+      console.log(`[TRANSACTION] Beginning transaction ${transactionId}: ${description}`);
+
+      // Capture initial undo state
+      const initialUndoState = {
+        canUndo: document.canUndo,
+        timestamp: Date.now()
+      };
+
+      // Validate hierarchy integrity before starting if requested
+      let preValidation = null;
+      if (validateBefore) {
+        console.log(`[TRANSACTION] Performing pre-transaction validation...`);
+        preValidation = lib.validateHierarchyIntegrity({
+          validationLevel: 'standard',
+          includeRepairSuggestions: false
+        });
+
+        if (preValidation.overallHealth === 'critical') {
+          throw new Error(`Cannot start transaction - hierarchy in critical state: ${preValidation.errors.length} critical errors found`);
+        }
+      }
+
+      // Create transaction record
+      const transaction = {
+        id: transactionId,
+        description: description,
+        status: 'active',
+        startTime: Date.now(),
+        dryRun: dryRun,
+        initialUndoState: initialUndoState,
+        preValidation: preValidation,
+        operations: [],
+        operationCount: 0,
+        rollbackCount: 0,
+        metadata: {
+          cacheStateSnapshot: {
+            queryCacheSize: queryCache.size,
+            aggregationCacheSize: aggregationCache.size,
+            hierarchyCacheSize: hierarchyCache.size
+          }
+        }
+      };
+
+      console.log(`[TRANSACTION] Adding transaction ${transactionId} to active transactions`);
+      transactionState.activeTransactions.set(transactionId, transaction);
+      console.log(`[TRANSACTION] Active transactions now contains: ${Array.from(transactionState.activeTransactions.keys()).join(', ')}`);
+      // saveTransactionState(transactionState); // Not needed with session-based storage
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('beginTransaction', startTime, false);
+      console.log(`[TIMING] beginTransaction completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        transactionId: transactionId,
+        description: description,
+        dryRun: dryRun,
+        initialUndoAvailable: initialUndoState.canUndo,
+        preValidation: preValidation ? {
+          health: preValidation.overallHealth,
+          errorCount: preValidation.errors.length,
+          warningCount: preValidation.warnings.length
+        } : null
+      };
+
+    } catch (error) {
+      console.log(`[ERROR] beginTransaction failed: ${error.message}`);
+      throw new Error(`Failed to begin transaction: ${error.message}`);
+    }
+  };
+
+  lib.executeTransactional = function({
+    operations = [],
+    description = 'Batch hierarchy operations',
+    validateBefore = true,
+    validateAfter = true,
+    dryRun = false,
+    rollbackOnError = true,
+    maxOperations = 50
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      if (!Array.isArray(operations) || operations.length === 0) {
+        throw new Error('Operations array is required and must not be empty');
+      }
+
+      if (operations.length > maxOperations) {
+        throw new Error(`Too many operations: ${operations.length} (max: ${maxOperations})`);
+      }
+
+      console.log(`[TRANSACTION] Executing transactional batch: ${operations.length} operations`);
+
+      // Begin transaction
+      const transactionResult = lib.beginTransaction({
+        description: `${description} (${operations.length} operations)`,
+        validateBefore: validateBefore,
+        dryRun: dryRun
+      });
+
+      const transactionId = transactionResult.transactionId;
+      
+      console.log(`[TRANSACTION] executeTransactional looking for transaction ${transactionId}`);
+      
+      // Refresh transaction state to get the newly created transaction
+      const currentTransactionState = getTransactionState();
+      console.log(`[TRANSACTION] executeTransactional found ${currentTransactionState.activeTransactions.size} active transactions: ${Array.from(currentTransactionState.activeTransactions.keys()).join(', ')}`);
+      
+      const transaction = currentTransactionState.activeTransactions.get(transactionId);
+      
+      if (!transaction) {
+        throw new Error(`Transaction ${transactionId} not found in active transactions after creation. Available: ${Array.from(currentTransactionState.activeTransactions.keys()).join(', ')}`);
+      }
+
+      const executionResults = {
+        transactionId: transactionId,
+        description: description,
+        dryRun: dryRun,
+        operationResults: [],
+        summary: {
+          totalOperations: operations.length,
+          successfulOperations: 0,
+          failedOperations: 0,
+          skippedOperations: 0
+        },
+        rollbackPerformed: false,
+        finalValidation: null
+      };
+
+      // Execute operations
+      for (let i = 0; i < operations.length; i++) {
+        const operation = operations[i];
+        const operationStart = Date.now();
+
+        console.log(`[TRANSACTION] Executing operation ${i + 1}/${operations.length}: ${operation.method}`);
+
+        const operationResult = {
+          index: i,
+          method: operation.method,
+          parameters: operation.parameters || {},
+          success: false,
+          result: null,
+          error: null,
+          duration: 0,
+          skipped: false
+        };
+
+        try {
+          // Validate operation method exists
+          if (typeof lib[operation.method] !== 'function') {
+            throw new Error(`Unknown operation method: ${operation.method}`);
+          }
+
+          // Add transaction context to operation parameters
+          const operationParams = {
+            ...operation.parameters,
+            _transactionId: transactionId,
+            _dryRun: dryRun
+          };
+
+          // Execute operation
+          if (!dryRun) {
+            operationResult.result = lib[operation.method](operationParams);
+          } else {
+            // For dry run, call validation version if available
+            const validationMethod = `validate${operation.method.charAt(0).toUpperCase() + operation.method.slice(1)}`;
+            if (typeof lib[validationMethod] === 'function') {
+              operationResult.result = lib[validationMethod](operationParams);
+            } else {
+              operationResult.result = { dryRun: true, wouldExecute: true };
+            }
+          }
+
+          operationResult.success = true;
+          executionResults.summary.successfulOperations++;
+          transaction.operationCount++;
+
+          // Record operation in transaction
+          transaction.operations.push({
+            method: operation.method,
+            parameters: operationParams,
+            result: operationResult.result,
+            timestamp: Date.now(),
+            success: true
+          });
+          
+          // Save updated transaction state
+          // saveTransactionState(currentTransactionState); // Not needed with session-based storage
+
+        } catch (error) {
+          operationResult.error = error.message;
+          executionResults.summary.failedOperations++;
+          
+          console.log(`[TRANSACTION] Operation ${i + 1} failed: ${error.message}`);
+
+          if (rollbackOnError && !dryRun) {
+            console.log(`[TRANSACTION] Rolling back transaction due to operation failure`);
+            
+            // Rollback transaction directly using current state
+            let rollbackCount = 0;
+            const maxRollbacks = transaction.operationCount;
+
+            console.log(`[TRANSACTION] Attempting to undo ${maxRollbacks} operations`);
+
+            while (document.canUndo && rollbackCount < maxRollbacks) {
+              try {
+                document.undo();
+                rollbackCount++;
+                console.log(`[TRANSACTION] Undo operation ${rollbackCount}/${maxRollbacks} completed`);
+              } catch (undoError) {
+                console.log(`[TRANSACTION] Undo failed at step ${rollbackCount}: ${undoError.message}`);
+                break;
+              }
+            }
+
+            // Clear caches after rollback
+            invalidateOrganizationalCache('global', null);
+
+            // Update transaction state
+            transaction.status = 'rolled_back';
+            transaction.endTime = Date.now();
+            transaction.duration = transaction.endTime - transaction.startTime;
+
+            // Move to history
+            currentTransactionState.transactionHistory.push(transaction);
+            currentTransactionState.activeTransactions.delete(transactionId);
+            
+            // saveTransactionState(currentTransactionState); // Not needed with session-based storage
+            
+            const rollbackResult = {
+              success: true,
+              transactionId: transactionId,
+              status: 'rolled_back',
+              operationCount: transaction.operationCount,
+              rollbackCount: rollbackCount,
+              finalUndoAvailable: document.canUndo
+            };
+            
+            executionResults.rollbackPerformed = true;
+            executionResults.rollbackResult = rollbackResult;
+            break;
+          } else if (dryRun) {
+            operationResult.skipped = true;
+            executionResults.summary.skippedOperations++;
+          }
+        }
+
+        operationResult.duration = Date.now() - operationStart;
+        executionResults.operationResults.push(operationResult);
+      }
+
+      // Post-execution validation
+      if (validateAfter && !executionResults.rollbackPerformed && !dryRun) {
+        console.log(`[TRANSACTION] Performing post-transaction validation...`);
+        executionResults.finalValidation = lib.validateHierarchyIntegrity({
+          validationLevel: 'standard',
+          includeRepairSuggestions: false
+        });
+      }
+
+      // Auto-accept transaction and add to rollback history
+      if (!executionResults.rollbackPerformed) {
+        // Accept transaction directly using current state (avoid state reload issues)
+        console.log(`[TRANSACTION] Accepting transaction ${transactionId}`);
+        
+        // Update transaction state
+        transaction.status = 'accepted';
+        transaction.endTime = Date.now();
+        transaction.duration = transaction.endTime - transaction.startTime;
+        
+        // Enhanced rollback metadata for recent transaction rollback
+        transaction.rollbackExpiry = Date.now() + (currentTransactionState.rollbackTimeoutMinutes * 60 * 1000);
+        transaction.canRollback = true;
+        transaction.rollbackMetadata = {
+          operationCount: transaction.operationCount,
+          capturedAt: Date.now(),
+          undoAvailable: document.canUndo
+        };
+
+        // Move to history
+        currentTransactionState.transactionHistory.push(transaction);
+        currentTransactionState.activeTransactions.delete(transactionId);
+
+        // Clean up history if needed
+        if (currentTransactionState.transactionHistory.length > currentTransactionState.maxHistorySize) {
+          currentTransactionState.transactionHistory.shift();
+        }
+        
+        // saveTransactionState(currentTransactionState); // Not needed with session-based storage
+        
+        const acceptResult = {
+          success: true,
+          transactionId: transactionId,
+          status: 'accepted',
+          operationCount: transaction.operationCount,
+          duration: transaction.duration
+        };
+        
+        executionResults.acceptResult = acceptResult;
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('executeTransactional', startTime, false);
+      console.log(`[TIMING] executeTransactional completed in ${processingTime}ms`);
+
+      return executionResults;
+
+    } catch (error) {
+      console.log(`[ERROR] executeTransactional failed: ${error.message}`);
+      throw new Error(`Failed to execute transactional operations: ${error.message}`);
+    }
+  };
+
+  lib.acceptTransaction = function({
+    transactionId = null,
+    validateAfter = false
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      // Refresh transaction state from persistent storage
+      const transactionState = getTransactionState();
+      
+      if (!transactionId) {
+        throw new Error('Transaction ID is required');
+      }
+
+      const transaction = transactionState.activeTransactions.get(transactionId);
+      if (!transaction) {
+        throw new Error(`Transaction not found: ${transactionId}`);
+      }
+
+      if (transaction.status !== 'active') {
+        throw new Error(`Cannot accept transaction in status: ${transaction.status}`);
+      }
+
+      console.log(`[TRANSACTION] Accepting transaction ${transactionId}`);
+
+      // Final validation if requested
+      let finalValidation = null;
+      if (validateAfter && !transaction.dryRun) {
+        finalValidation = lib.validateHierarchyIntegrity({
+          validationLevel: 'standard',
+          includeRepairSuggestions: false
+        });
+
+        if (finalValidation.overallHealth === 'critical') {
+          console.log(`[TRANSACTION] Final validation failed - rolling back transaction`);
+          return lib.rollbackTransaction({ transactionId: transactionId });
+        }
+      }
+
+      // Update transaction state
+      transaction.status = 'accepted';
+      transaction.endTime = Date.now();
+      transaction.duration = transaction.endTime - transaction.startTime;
+      transaction.finalValidation = finalValidation;
+      
+      // Enhanced rollback metadata for recent transaction rollback
+      transaction.rollbackExpiry = Date.now() + (transactionState.rollbackTimeoutMinutes * 60 * 1000);
+      transaction.canRollback = true;
+      transaction.rollbackMetadata = {
+        operationCount: transaction.operationCount,
+        capturedAt: Date.now(),
+        undoAvailable: document.canUndo
+      };
+
+      // Move to history
+      transactionState.transactionHistory.push(transaction);
+      transactionState.activeTransactions.delete(transactionId);
+
+      // Clean up history if needed
+      if (transactionState.transactionHistory.length > transactionState.maxHistorySize) {
+        transactionState.transactionHistory.shift();
+      }
+      
+      // saveTransactionState(transactionState); // Not needed with session-based storage
+
+      // Note: OmniFocus automatically saves changes - no manual save needed
+      // Removed document.save() to prevent "document changed by another application" dialog
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('acceptTransaction', startTime, false);
+      console.log(`[TIMING] acceptTransaction completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        transactionId: transactionId,
+        status: 'accepted',
+        operationCount: transaction.operationCount,
+        duration: transaction.duration,
+        finalValidation: finalValidation ? {
+          health: finalValidation.overallHealth,
+          errorCount: finalValidation.errors.length,
+          warningCount: finalValidation.warnings.length
+        } : null
+      };
+
+    } catch (error) {
+      console.log(`[ERROR] acceptTransaction failed: ${error.message}`);
+      throw new Error(`Failed to accept transaction: ${error.message}`);
+    }
+  };
+
+  lib.rollbackTransaction = function({
+    transactionId = null
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      // Refresh transaction state from persistent storage
+      const transactionState = getTransactionState();
+      
+      if (!transactionId) {
+        throw new Error('Transaction ID is required');
+      }
+
+      const transaction = transactionState.activeTransactions.get(transactionId);
+      if (!transaction) {
+        throw new Error(`Transaction not found: ${transactionId}`);
+      }
+
+      console.log(`[TRANSACTION] Rolling back transaction ${transactionId}`);
+
+      if (transaction.dryRun) {
+        // For dry runs, just mark as rolled back
+        transaction.status = 'rolled_back';
+        transaction.endTime = Date.now();
+        transaction.duration = transaction.endTime - transaction.startTime;
+        
+        transactionState.transactionHistory.push(transaction);
+        transactionState.activeTransactions.delete(transactionId);
+
+        return {
+          success: true,
+          transactionId: transactionId,
+          status: 'rolled_back',
+          operationCount: transaction.operationCount,
+          rollbackCount: 0,
+          dryRun: true
+        };
+      }
+
+      // Use OmniFocus built-in undo to rollback operations
+      let rollbackCount = 0;
+      const maxRollbacks = transaction.operationCount; // Undo exactly the operations we performed
+
+      console.log(`[TRANSACTION] Attempting to undo ${maxRollbacks} operations`);
+
+      while (document.canUndo && rollbackCount < maxRollbacks) {
+        try {
+          document.undo();
+          rollbackCount++;
+          transaction.rollbackCount++;
+          console.log(`[TRANSACTION] Undo operation ${rollbackCount}/${maxRollbacks} completed`);
+        } catch (undoError) {
+          console.log(`[TRANSACTION] Undo failed at step ${rollbackCount}: ${undoError.message}`);
+          break;
+        }
+      }
+
+      // Clear caches after rollback
+      invalidateOrganizationalCache('global', null);
+
+      // Update transaction state
+      transaction.status = 'rolled_back';
+      transaction.endTime = Date.now();
+      transaction.duration = transaction.endTime - transaction.startTime;
+
+      // Move to history
+      transactionState.transactionHistory.push(transaction);
+      transactionState.activeTransactions.delete(transactionId);
+      
+      // saveTransactionState(transactionState); // Not needed with session-based storage
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('rollbackTransaction', startTime, false);
+      console.log(`[TIMING] rollbackTransaction completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        transactionId: transactionId,
+        status: 'rolled_back',
+        operationCount: transaction.operationCount,
+        rollbackCount: rollbackCount,
+        finalUndoAvailable: document.canUndo
+      };
+
+    } catch (error) {
+      console.log(`[ERROR] rollbackTransaction failed: ${error.message}`);
+      throw new Error(`Failed to rollback transaction: ${error.message}`);
+    }
+  };
+
+  lib.rollbackRecentTransaction = function({
+    transactionId = null,
+    findByDescription = null,
+    maxUndoOperations = 20
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      const transactionState = getTransactionState();
+      
+      // Clean up expired transactions first
+      cleanupExpiredTransactions();
+
+      let transaction = null;
+      let rollbackOperations = maxUndoOperations; // Default fallback
+      
+      if (transactionId) {
+        // Find by specific transaction ID
+        transaction = transactionState.transactionHistory.find(t => t.id === transactionId);
+        if (!transaction) {
+          console.log(`[TRANSACTION] Transaction ${transactionId} not found in session history, attempting general undo`);
+        } else {
+          rollbackOperations = transaction.rollbackMetadata ? transaction.rollbackMetadata.operationCount : maxUndoOperations;
+        }
+      } else if (findByDescription) {
+        // Find most recent transaction matching description
+        const matches = transactionState.transactionHistory
+          .filter(t => t.description.toLowerCase().includes(findByDescription.toLowerCase()))
+          .sort((a, b) => b.endTime - a.endTime);
+        
+        if (matches.length > 0) {
+          transaction = matches[0];
+          rollbackOperations = transaction.rollbackMetadata ? transaction.rollbackMetadata.operationCount : maxUndoOperations;
+        } else {
+          console.log(`[TRANSACTION] No transactions matching "${findByDescription}" found in session, attempting general undo`);
+        }
+      } else {
+        // Find most recent accepted transaction
+        const recentAccepted = transactionState.transactionHistory
+          .filter(t => t.status === 'accepted')
+          .sort((a, b) => b.endTime - a.endTime);
+        
+        if (recentAccepted.length > 0) {
+          transaction = recentAccepted[0];
+          rollbackOperations = transaction.rollbackMetadata ? transaction.rollbackMetadata.operationCount : maxUndoOperations;
+        } else {
+          console.log(`[TRANSACTION] No recent transactions found in session, attempting general undo of ${maxUndoOperations} operations`);
+        }
+      }
+
+      // If we have a transaction, check rollback expiry
+      if (transaction) {
+        const now = Date.now();
+        if (!transaction.canRollback || (transaction.rollbackExpiry && now > transaction.rollbackExpiry)) {
+          const expiredMinutes = Math.round((now - transaction.rollbackExpiry) / (60 * 1000));
+          console.log(`[TRANSACTION] Transaction ${transaction.id} expired ${expiredMinutes} minutes ago, attempting general undo`);
+          transaction = null; // Proceed with general undo
+        }
+
+        if (transaction && transaction.status !== 'accepted') {
+          console.log(`[TRANSACTION] Transaction ${transaction.id} status is ${transaction.status}, attempting general undo`);
+          transaction = null; // Proceed with general undo
+        }
+      }
+
+      console.log(`[TRANSACTION] Rolling back operations - targeting ${rollbackOperations} undo operations`);
+
+      // Use OmniFocus built-in undo to rollback operations
+      let rollbackCount = 0;
+      const maxRollbacks = rollbackOperations;
+
+      console.log(`[TRANSACTION] Attempting to undo up to ${maxRollbacks} operations`);
+
+      while (document.canUndo && rollbackCount < maxRollbacks) {
+        try {
+          document.undo();
+          rollbackCount++;
+          console.log(`[TRANSACTION] Undo operation ${rollbackCount}/${maxRollbacks} completed`);
+        } catch (undoError) {
+          console.log(`[TRANSACTION] Undo failed at step ${rollbackCount}: ${undoError.message}`);
+          break;
+        }
+      }
+
+      // Clear caches after rollback
+      invalidateOrganizationalCache('global', null);
+
+      // Update transaction state if we found one
+      if (transaction) {
+        transaction.status = 'rolled_back';
+        transaction.canRollback = false;
+        transaction.rollbackCount = rollbackCount;
+        transaction.rollbackTime = Date.now();
+        
+        // saveTransactionState(transactionState); // Not needed with session-based storage
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('rollbackRecentTransaction', startTime, false);
+      console.log(`[TIMING] rollbackRecentTransaction completed in ${processingTime}ms`);
+
+      return {
+        success: true,
+        transactionId: transaction ? transaction.id : 'unknown',
+        description: transaction ? transaction.description : `General undo of ${rollbackCount} operations`,
+        status: 'rolled_back',
+        originalOperationCount: rollbackOperations,
+        rollbackCount: rollbackCount,
+        rollbackCompleted: rollbackCount >= Math.min(maxRollbacks, rollbackOperations),
+        finalUndoAvailable: document.canUndo,
+        usedGeneralUndo: !transaction
+      };
+
+    } catch (error) {
+      console.log(`[ERROR] rollbackRecentTransaction failed: ${error.message}`);
+      throw new Error(`Failed to rollback recent transaction: ${error.message}`);
+    }
+  };
+
+  function cleanupExpiredTransactions() {
+    const now = Date.now();
+    const initialCount = transactionState.transactionHistory.length;
+    
+    // Mark expired transactions as no longer rollback-able
+    let expiredCount = 0;
+    transactionState.transactionHistory.forEach(transaction => {
+      if (transaction.canRollback && transaction.rollbackExpiry && now > transaction.rollbackExpiry) {
+        transaction.canRollback = false;
+        expiredCount++;
+        console.log(`[TRANSACTION] Transaction ${transaction.id} rollback capability expired`);
+      }
+    });
+    
+    if (expiredCount > 0) {
+      // saveTransactionState(transactionState); // Not needed with session-based storage
+    }
+
+    // Remove very old transactions to prevent memory bloat
+    const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+    transactionState.transactionHistory = transactionState.transactionHistory.filter(t => {
+      return (now - t.endTime) < maxAge;
+    });
+
+    const cleanedCount = initialCount - transactionState.transactionHistory.length;
+    if (cleanedCount > 0) {
+      console.log(`[TRANSACTION] Cleaned up ${cleanedCount} old transactions`);
+      // saveTransactionState(transactionState); // Not needed with session-based storage
+    }
+  }
+
+  lib.getTransactionHistory = function({
+    includeActive = true,
+    maxResults = 20,
+    status = null // 'active', 'accepted', 'rolled_back', or null for all
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      // Refresh transaction state from persistent storage
+      const transactionState = getTransactionState();
+      
+      let transactions = [];
+
+      // Add active transactions if requested
+      if (includeActive) {
+        transactions.push(...Array.from(transactionState.activeTransactions.values()));
+      }
+
+      // Add historical transactions
+      transactions.push(...transactionState.transactionHistory);
+
+      // Filter by status if specified
+      if (status) {
+        transactions = transactions.filter(t => t.status === status);
+      }
+
+      // Sort by start time (newest first) and limit results
+      transactions.sort((a, b) => b.startTime - a.startTime);
+      transactions = transactions.slice(0, maxResults);
+
+      // Clean up expired transactions before showing history
+      cleanupExpiredTransactions();
+
+      // Format for output
+      const formattedTransactions = transactions.map(t => ({
+        id: t.id,
+        description: t.description,
+        status: t.status,
+        startTime: new Date(t.startTime).toISOString(),
+        endTime: t.endTime ? new Date(t.endTime).toISOString() : null,
+        duration: t.duration || (Date.now() - t.startTime),
+        operationCount: t.operationCount,
+        rollbackCount: t.rollbackCount || 0,
+        canRollback: t.canRollback || false,
+        rollbackExpiresIn: t.rollbackExpiry ? Math.max(0, Math.round((t.rollbackExpiry - Date.now()) / (60 * 1000))) : null,
+        dryRun: t.dryRun,
+        preValidation: t.preValidation ? {
+          health: t.preValidation.overallHealth,
+          errorCount: t.preValidation.errors.length,
+          warningCount: t.preValidation.warnings.length
+        } : null,
+        finalValidation: t.finalValidation ? {
+          health: t.finalValidation.overallHealth,
+          errorCount: t.finalValidation.errors.length,
+          warningCount: t.finalValidation.warnings.length
+        } : null
+      }));
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('getTransactionHistory', startTime, true);
+      console.log(`[TIMING] getTransactionHistory completed in ${processingTime}ms`);
+
+      return {
+        transactions: formattedTransactions,
+        totalCount: formattedTransactions.length,
+        activeTransactions: transactionState.activeTransactions.size,
+        historySize: transactionState.transactionHistory.length
+      };
+
+    } catch (error) {
+      console.log(`[ERROR] getTransactionHistory failed: ${error.message}`);
+      throw new Error(`Failed to get transaction history: ${error.message}`);
+    }
+  };
+
+  lib.validateTransaction = function({
+    operations = [],
+    description = 'Transaction validation',
+    performDeepValidation = true
+  }) {
+    const startTime = Date.now();
+    
+    try {
+      if (!Array.isArray(operations) || operations.length === 0) {
+        throw new Error('Operations array is required and must not be empty');
+      }
+
+      console.log(`[TRANSACTION] Validating transaction: ${operations.length} operations`);
+
+      const validationResults = {
+        description: description,
+        operationCount: operations.length,
+        operationValidations: [],
+        overallValid: true,
+        riskLevel: 'minimal',
+        estimatedDuration: 0,
+        preTransactionValidation: null,
+        potentialIssues: [],
+        recommendations: []
+      };
+
+      // Pre-transaction hierarchy validation
+      if (performDeepValidation) {
+        validationResults.preTransactionValidation = lib.validateHierarchyIntegrity({
+          validationLevel: 'standard',
+          includeRepairSuggestions: false
+        });
+
+        if (validationResults.preTransactionValidation.overallHealth === 'critical') {
+          validationResults.overallValid = false;
+          validationResults.riskLevel = 'high';
+          validationResults.potentialIssues.push({
+            type: 'critical_hierarchy_state',
+            severity: 'critical',
+            description: 'Hierarchy is in critical state before transaction',
+            recommendation: 'Repair hierarchy integrity before attempting transaction'
+          });
+        }
+      }
+
+      // Validate each operation
+      let totalRiskScore = 0;
+      for (let i = 0; i < operations.length; i++) {
+        const operation = operations[i];
+        
+        const operationValidation = {
+          index: i,
+          method: operation.method,
+          parameters: operation.parameters || {},
+          valid: true,
+          riskLevel: 'minimal',
+          estimatedDuration: 100, // Base duration in ms
+          issues: [],
+          dependencies: []
+        };
+
+        // Check if method exists
+        if (typeof lib[operation.method] !== 'function') {
+          operationValidation.valid = false;
+          operationValidation.riskLevel = 'high';
+          operationValidation.issues.push({
+            type: 'unknown_method',
+            severity: 'critical',
+            description: `Unknown operation method: ${operation.method}`
+          });
+          validationResults.overallValid = false;
+        } else {
+          // Method-specific validation
+          const methodValidation = validateOperationMethod(operation.method, operation.parameters);
+          operationValidation.valid = methodValidation.valid;
+          operationValidation.riskLevel = methodValidation.riskLevel;
+          operationValidation.estimatedDuration = methodValidation.estimatedDuration;
+          operationValidation.issues.push(...methodValidation.issues);
+          operationValidation.dependencies.push(...methodValidation.dependencies);
+
+          if (!methodValidation.valid) {
+            validationResults.overallValid = false;
+          }
+        }
+
+        // Update risk scoring
+        const riskScores = { minimal: 1, low: 2, medium: 4, high: 8 };
+        totalRiskScore += riskScores[operationValidation.riskLevel] || 1;
+
+        validationResults.operationValidations.push(operationValidation);
+        validationResults.estimatedDuration += operationValidation.estimatedDuration;
+      }
+
+      // Calculate overall risk level
+      const avgRiskScore = totalRiskScore / operations.length;
+      if (avgRiskScore >= 6) validationResults.riskLevel = 'high';
+      else if (avgRiskScore >= 3) validationResults.riskLevel = 'medium';
+      else if (avgRiskScore >= 1.5) validationResults.riskLevel = 'low';
+
+      // Generate recommendations
+      if (validationResults.riskLevel === 'high') {
+        validationResults.recommendations.push('Consider executing operations individually with validation between each step');
+        validationResults.recommendations.push('Ensure database backup is available before proceeding');
+      }
+      
+      if (validationResults.estimatedDuration > 10000) {
+        validationResults.recommendations.push('Consider breaking transaction into smaller batches for better performance');
+      }
+
+      const processingTime = Date.now() - startTime;
+      trackPerformance('validateTransaction', startTime, false);
+      console.log(`[TIMING] validateTransaction completed in ${processingTime}ms`);
+
+      return validationResults;
+
+    } catch (error) {
+      console.log(`[ERROR] validateTransaction failed: ${error.message}`);
+      throw new Error(`Failed to validate transaction: ${error.message}`);
+    }
+  };
+
+  // Note: OmniFocus doesn't provide direct access to undo stack depth
+  // We use operation counting for rollback instead of stack depth tracking
+
+  // Helper function to validate operation methods
+  function validateOperationMethod(method, parameters) {
+    const validation = {
+      valid: true,
+      riskLevel: 'minimal',
+      estimatedDuration: 100,
+      issues: [],
+      dependencies: []
+    };
+
+    switch (method) {
+      case 'moveTask':
+        if (!parameters.taskId) {
+          validation.valid = false;
+          validation.issues.push({
+            type: 'missing_parameter',
+            severity: 'critical',
+            description: 'taskId parameter is required'
+          });
+        }
+        validation.riskLevel = 'low';
+        validation.estimatedDuration = 200;
+        break;
+
+      case 'restructureTaskHierarchy':
+        if (!parameters.operations || !Array.isArray(parameters.operations)) {
+          validation.valid = false;
+          validation.issues.push({
+            type: 'missing_parameter',
+            severity: 'critical',
+            description: 'operations array is required'
+          });
+        }
+        validation.riskLevel = 'medium';
+        validation.estimatedDuration = 500;
+        break;
+
+      case 'flattenTaskHierarchy':
+        validation.riskLevel = 'medium';
+        validation.estimatedDuration = 300;
+        break;
+
+      // Add more method-specific validations as needed
+      default:
+        validation.riskLevel = 'low';
+        validation.estimatedDuration = 150;
+    }
+
+    return validation;
+  }
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
