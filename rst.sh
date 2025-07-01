@@ -10,7 +10,7 @@ SRC1="/Users/chaddorsey/Dropbox/dev/MCP/omnifocus-mcp-bridge/extra-files/omnifoc
 SRC2="/Users/chaddorsey/Dropbox/dev/MCP/omnifocus-mcp-bridge/extra-files/claude_desktop_config.json"
 
 # Copy files
-echo "Copying files to $DEST..."
+echo "Copying files to $DEST1 and $DEST2..."
 cp "$SRC1" "$DEST1" || { echo "File copy failed"; exit 1; }
 cp "$SRC2" "$DEST2" || { echo "File copy failed"; exit 1; }
 

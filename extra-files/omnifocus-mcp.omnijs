@@ -9,36 +9,192 @@
 (() => {
   var lib = new PlugIn.Library(new Version("0.1.1"));
 
-  // Performance optimization: Simple caching for expensive operations
+  // Enhanced Performance optimization: Multi-level caching with smart invalidation
   const queryCache = new Map();
-  const CACHE_TTL = 30000; // 30 seconds
+  const aggregationCache = new Map();
+  const hierarchyCache = new Map();
   
-  function getCacheKey(method, params) {
-    return method + ':' + JSON.stringify(params);
+  // Enhanced cache configuration
+  const CACHE_CONFIG = {
+    // TTL settings for different data types
+    taskDataTTL: 30000,           // 30 seconds for dynamic task data
+    organizationalDataTTL: 300000, // 5 minutes for folders/projects
+    hierarchyDataTTL: 600000,     // 10 minutes for stable hierarchies
+    inboxDataTTL: 30000,          // 30 seconds for dynamic inbox
+    aggregationTTL: 120000,       // 2 minutes for computed aggregations
+    
+    // Memory management
+    maxCacheSize: 200,            // Increased for multi-level caching
+    maxAggregationSize: 50,       // Limit for aggregation cache
+    maxHierarchySize: 30,         // Limit for hierarchy cache
+    
+    // Performance monitoring
+    enableMetrics: true,
+    metricsReportInterval: 300000 // 5 minutes
+  };
+  
+  // Performance metrics tracking
+  const performanceMetrics = {
+    totalQueries: 0,
+    cacheHits: 0,
+    cacheMisses: 0,
+    avgResponseTime: 0,
+    slowQueries: [],
+    lastReportTime: Date.now()
+  };
+  
+  function getSmartCacheKey(method, params, keyType = 'method') {
+    switch (keyType) {
+      case 'organizational':
+        // Hierarchical keys for organizational data
+        const baseKey = `org:${method}`;
+        if (params.folderId) return `${baseKey}:folder:${params.folderId}`;
+        if (params.projectId) return `${baseKey}:project:${params.projectId}`;
+        if (params.parentFolderId) return `${baseKey}:parent:${params.parentFolderId}`;
+        return `${baseKey}:root`;
+        
+      case 'aggregation':
+        // Keys for computed aggregations
+        return `agg:${method}:` + JSON.stringify(params);
+        
+      case 'hierarchy':
+        // Keys for folder hierarchies
+        return `hier:${params.folderId || 'root'}:depth:${params.maxDepth || 'unlimited'}`;
+        
+      default:
+        // Standard method-level caching
+        return method + ':' + JSON.stringify(params);
+    }
   }
   
-  function getCached(key) {
-    const cached = queryCache.get(key);
-    if (cached && (Date.now() - cached.timestamp) < CACHE_TTL) {
+  function getCachedWithTTL(key, cache = queryCache, ttl = CACHE_CONFIG.taskDataTTL) {
+    const cached = cache.get(key);
+    if (cached && (Date.now() - cached.timestamp) < ttl) {
+      // Update metrics
+      performanceMetrics.cacheHits++;
       return cached.result;
     }
-    queryCache.delete(key);
+    if (cached) {
+      cache.delete(key);
+    }
+    performanceMetrics.cacheMisses++;
     return null;
   }
   
-  function setCached(key, result) {
-    queryCache.set(key, { result, timestamp: Date.now() });
-    // Simple cache cleanup: remove old entries when cache gets large
-    if (queryCache.size > 50) {
-      const oldEntries = [];
+  function setCachedWithTTL(key, result, cache = queryCache, maxSize = CACHE_CONFIG.maxCacheSize) {
+    cache.set(key, { result, timestamp: Date.now() });
+    
+    // Enhanced cache cleanup with size limits
+    if (cache.size > maxSize) {
+      const entries = Array.from(cache.entries());
       const now = Date.now();
-      for (const [k, v] of queryCache.entries()) {
-        if ((now - v.timestamp) > CACHE_TTL) {
-          oldEntries.push(k);
+      
+      // Sort by age (oldest first) and remove oldest 25%
+      entries.sort((a, b) => a[1].timestamp - b[1].timestamp);
+      const toRemove = Math.floor(entries.length * 0.25);
+      
+      for (let i = 0; i < toRemove; i++) {
+        cache.delete(entries[i][0]);
+      }
+    }
+  }
+  
+  function invalidateOrganizationalCache(changeType, entityId) {
+    // Smart cache invalidation based on organizational changes
+    const patterns = [];
+    
+    switch (changeType) {
+      case 'folder':
+        patterns.push(`org:.*:folder:${entityId}`);
+        patterns.push(`org:.*:parent:${entityId}`);
+        patterns.push(`hier:${entityId}:.*`);
+        patterns.push(`agg:.*folder.*${entityId}`);
+        break;
+        
+      case 'project':
+        patterns.push(`org:.*:project:${entityId}`);
+        patterns.push(`agg:.*project.*`);
+        break;
+        
+      case 'inbox':
+        patterns.push(`org:.*inbox.*`);
+        patterns.push(`agg:.*inbox.*`);
+        break;
+        
+      case 'global':
+        // Clear organizational caches completely
+        queryCache.clear();
+        aggregationCache.clear();
+        hierarchyCache.clear();
+        return;
+    }
+    
+    // Remove matching entries from all caches
+    [queryCache, aggregationCache, hierarchyCache].forEach(cache => {
+      for (const [key, value] of cache.entries()) {
+        if (patterns.some(pattern => new RegExp(pattern).test(key))) {
+          cache.delete(key);
         }
       }
-      oldEntries.forEach(k => queryCache.delete(k));
+    });
+  }
+  
+  function trackPerformance(methodName, startTime, wasCached = false) {
+    const duration = Date.now() - startTime;
+    performanceMetrics.totalQueries++;
+    
+    // Update rolling average
+    performanceMetrics.avgResponseTime = 
+      (performanceMetrics.avgResponseTime * (performanceMetrics.totalQueries - 1) + duration) / 
+      performanceMetrics.totalQueries;
+    
+    // Track slow queries (over 1 second)
+    if (duration > 1000) {
+      performanceMetrics.slowQueries.push({
+        method: methodName,
+        duration: duration,
+        timestamp: Date.now(),
+        cached: wasCached
+      });
+      
+      // Keep only last 10 slow queries
+      if (performanceMetrics.slowQueries.length > 10) {
+        performanceMetrics.slowQueries.shift();
+      }
     }
+    
+    // Periodic metrics reporting
+    if (CACHE_CONFIG.enableMetrics && 
+        Date.now() - performanceMetrics.lastReportTime > CACHE_CONFIG.metricsReportInterval) {
+      reportPerformanceMetrics();
+      performanceMetrics.lastReportTime = Date.now();
+    }
+  }
+  
+  function reportPerformanceMetrics() {
+    const hitRate = performanceMetrics.totalQueries > 0 ? 
+      (performanceMetrics.cacheHits / performanceMetrics.totalQueries * 100).toFixed(1) : 0;
+    
+    console.log(`[PERFORMANCE REPORT]
+      Total Queries: ${performanceMetrics.totalQueries}
+      Cache Hit Rate: ${hitRate}%
+      Avg Response Time: ${performanceMetrics.avgResponseTime.toFixed(2)}ms
+      Cache Sizes: Query=${queryCache.size}, Agg=${aggregationCache.size}, Hier=${hierarchyCache.size}
+      Slow Queries: ${performanceMetrics.slowQueries.length}
+    `);
+  }
+  
+  // Legacy compatibility functions
+  function getCacheKey(method, params) {
+    return getSmartCacheKey(method, params, 'method');
+  }
+  
+  function getCached(key) {
+    return getCachedWithTTL(key, queryCache, CACHE_CONFIG.taskDataTTL);
+  }
+  
+  function setCached(key, result) {
+    setCachedWithTTL(key, result, queryCache, CACHE_CONFIG.maxCacheSize);
   }
   
   // Performance monitoring for optimization verification
@@ -327,6 +483,15 @@
   lib.listInbox = params => {
     const startTime = Date.now();
     
+    // Check organizational cache for inbox data with shorter TTL (inbox is dynamic)
+    const cacheKey = getSmartCacheKey('listInbox', params, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.inboxDataTTL);
+    if (cached) {
+      trackPerformance('listInbox', startTime, true);
+      console.log(`listInbox: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
     // Access the inbox collection - OmniFocus provides global 'inbox' variable
     let inboxItems = Array.from(inbox);
     
@@ -348,7 +513,11 @@
     // Serialize all inbox items using existing task serialization
     const results = inboxItems.map(serializeTask);
     
+    // Cache the result with shorter TTL for dynamic inbox data
+    setCachedWithTTL(cacheKey, results, queryCache, CACHE_CONFIG.maxCacheSize);
+    
     const processingTime = Date.now() - startTime;
+    trackPerformance('listInbox', startTime, false);
     console.log(`[TIMING] listInbox completed in ${processingTime}ms (${results.length} items)`);
     
     return results;
@@ -356,6 +525,9 @@
 
   lib.processInboxItem = params => {
     const startTime = Date.now();
+    
+    // Invalidate inbox cache since we're modifying inbox items
+    invalidateOrganizationalCache('inbox', null);
     
     // Validate required parameters
     if (!params.taskId || typeof params.taskId !== 'string') {
@@ -470,6 +642,7 @@
     queryCache.clear();
     
     const processingTime = Date.now() - startTime;
+    trackPerformance('processInboxItem', startTime, false);
     console.log(`[TIMING] processInboxItem (${operations.join(', ')}) completed in ${processingTime}ms`);
     
     return serializeTask(task);
@@ -477,6 +650,15 @@
 
   lib.listPerspectives = params => {
     const startTime = Date.now();
+    
+    // Check organizational cache for perspective data with extended TTL (perspectives are stable)
+    const cacheKey = getSmartCacheKey('listPerspectives', params, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.organizationalDataTTL);
+    if (cached) {
+      trackPerformance('listPerspectives', startTime, true);
+      console.log(`listPerspectives: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
     
     // Access all perspectives (both built-in and custom)
     const allPerspectives = Array.from(Perspective.all);
@@ -510,7 +692,11 @@
       };
     });
     
+    // Cache the result with organizational TTL (perspectives are stable)
+    setCachedWithTTL(cacheKey, perspectives, queryCache, CACHE_CONFIG.maxCacheSize);
+    
     const processingTime = Date.now() - startTime;
+    trackPerformance('listPerspectives', startTime, false);
     console.log(`[TIMING] listPerspectives completed in ${processingTime}ms (${perspectives.length} perspectives)`);
     
     return perspectives;
@@ -666,10 +852,11 @@
   lib.listFolders = params => {
     const startTime = Date.now();
     
-    // Check cache first for performance
-    const cacheKey = getCacheKey('listFolders', params);
-    const cached = getCached(cacheKey);
+    // Check organizational cache first with longer TTL
+    const cacheKey = getSmartCacheKey('listFolders', params, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.organizationalDataTTL);
     if (cached) {
+      trackPerformance('listFolders', startTime, true);
       console.log(`listFolders: ${Date.now() - startTime}ms (CACHE HIT)`);
       return cached;
     }
@@ -724,10 +911,11 @@
       processFolder(folder, 0);
     }
     
-    // Cache the result
-    setCached(cacheKey, results);
+    // Cache the result with organizational TTL
+    setCachedWithTTL(cacheKey, results, queryCache, CACHE_CONFIG.maxCacheSize);
     
     const processingTime = Date.now() - startTime;
+    trackPerformance('listFolders', startTime, false);
     console.log(`[TIMING] listFolders completed in ${processingTime}ms (${results.length} folders)`);
     
     return results;
@@ -736,10 +924,11 @@
   lib.getFolderHierarchy = params => {
     const startTime = Date.now();
     
-    // Check cache first for performance
-    const cacheKey = getCacheKey('getFolderHierarchy', params);
-    const cached = getCached(cacheKey);
+    // Check hierarchy cache first with longer TTL for stable hierarchies
+    const cacheKey = getSmartCacheKey('getFolderHierarchy', params, 'hierarchy');
+    const cached = getCachedWithTTL(cacheKey, hierarchyCache, CACHE_CONFIG.hierarchyDataTTL);
     if (cached) {
+      trackPerformance('getFolderHierarchy', startTime, true);
       console.log(`getFolderHierarchy: ${Date.now() - startTime}ms (CACHE HIT)`);
       return cached;
     }
@@ -811,10 +1000,11 @@
     
     const result = buildHierarchy(rootFolder, 0);
     
-    // Cache the result
-    setCached(cacheKey, result);
+    // Cache the result in hierarchy cache with extended TTL
+    setCachedWithTTL(cacheKey, result, hierarchyCache, CACHE_CONFIG.maxHierarchySize);
     
     const processingTime = Date.now() - startTime;
+    trackPerformance('getFolderHierarchy', startTime, false);
     console.log(`[TIMING] getFolderHierarchy completed in ${processingTime}ms`);
     
     return result;
@@ -823,10 +1013,11 @@
   lib.getProjectsByFolder = params => {
     const startTime = Date.now();
     
-    // Check cache first for performance
-    const cacheKey = getCacheKey('getProjectsByFolder', params);
-    const cached = getCached(cacheKey);
+    // Check organizational cache first for project data
+    const cacheKey = getSmartCacheKey('getProjectsByFolder', params, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.organizationalDataTTL);
     if (cached) {
+      trackPerformance('getProjectsByFolder', startTime, true);
       console.log(`getProjectsByFolder: ${Date.now() - startTime}ms (CACHE HIT)`);
       return cached;
     }
@@ -897,10 +1088,11 @@
       lastReviewDate: p.lastReviewDate ? p.lastReviewDate.toISOString() : null
     }));
     
-    // Cache the result
-    setCached(cacheKey, results);
+    // Cache the result with organizational TTL
+    setCachedWithTTL(cacheKey, results, queryCache, CACHE_CONFIG.maxCacheSize);
     
     const processingTime = Date.now() - startTime;
+    trackPerformance('getProjectsByFolder', startTime, false);
     console.log(`[TIMING] getProjectsByFolder completed in ${processingTime}ms (${results.length} projects)`);
     
     return results;
@@ -908,6 +1100,15 @@
 
   lib.getProjectPath = params => {
     const startTime = Date.now();
+    
+    // Check organizational cache for project path data
+    const cacheKey = getSmartCacheKey('getProjectPath', params, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.organizationalDataTTL);
+    if (cached) {
+      trackPerformance('getProjectPath', startTime, true);
+      console.log(`getProjectPath: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
     
     const projectId = params.projectId;
     if (!projectId) {
@@ -955,7 +1156,11 @@
       siblings: siblings
     };
     
+    // Cache the result with organizational TTL
+    setCachedWithTTL(cacheKey, result, queryCache, CACHE_CONFIG.maxCacheSize);
+    
     const processingTime = Date.now() - startTime;
+    trackPerformance('getProjectPath', startTime, false);
     console.log(`[TIMING] getProjectPath completed in ${processingTime}ms`);
     
     return result;
