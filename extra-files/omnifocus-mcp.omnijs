@@ -3443,6 +3443,343 @@
       }))
     };
   };
+  
+  // ===== PROJECT CREATION METHODS (Task 4-4) =====
+  
+  lib.createProject = params => {
+    const startTime = Date.now();
+    
+    if (!params.name || typeof params.name !== 'string' || params.name.trim() === '') {
+      throw new Error("Project name is required and must be a non-empty string");
+    }
+    
+    const projectName = params.name.trim();
+    const folderId = params.folderId; // null for library root
+    const position = params.position; // number for position within target
+    const properties = params.properties || {};
+    
+    try {
+      let insertionLocation = null;
+      
+      // Determine insertion location
+      if (folderId) {
+        // Create in specific folder
+        const targetFolder = flattenedSections.find(f => 
+          f.constructor.name === 'Folder' && bareId(f.id) === folderId
+        );
+        
+        if (!targetFolder) {
+          throw new Error(`Target folder not found: ${folderId}`);
+        }
+        
+        if (typeof position === 'number') {
+          // Position within target folder
+          const folderProjects = Array.from(targetFolder.projects);
+          if (position >= 0 && position < folderProjects.length) {
+            insertionLocation = folderProjects[position].before;
+          } else if (position >= folderProjects.length) {
+            insertionLocation = targetFolder.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${folderProjects.length}`);
+          }
+        } else {
+          // Default to end of target folder
+          insertionLocation = targetFolder.ending;
+        }
+      } else {
+        // Create in library root
+        if (typeof position === 'number') {
+          // Position within library
+          const libraryProjects = Array.from(library).filter(item => 
+            item.constructor.name === 'Project'
+          );
+          if (position >= 0 && position < libraryProjects.length) {
+            insertionLocation = libraryProjects[position].before;
+          } else if (position >= libraryProjects.length) {
+            insertionLocation = library.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${libraryProjects.length}`);
+          }
+        } else {
+          // Default to end of library
+          insertionLocation = library.ending;
+        }
+      }
+      
+      // Create the project
+      const project = new Project(projectName, insertionLocation);
+      
+      // Set properties if provided
+      if (properties.note) {
+        project.note = properties.note;
+      }
+      
+      if (properties.dueDate) {
+        try {
+          project.dueDate = new Date(properties.dueDate);
+        } catch (e) {
+          console.log(`[WARNING] Invalid due date format: ${properties.dueDate}`);
+        }
+      }
+      
+      if (properties.deferDate) {
+        try {
+          project.deferDate = new Date(properties.deferDate);
+        } catch (e) {
+          console.log(`[WARNING] Invalid defer date format: ${properties.deferDate}`);
+        }
+      }
+      
+      if (properties.flagged !== undefined) {
+        project.flagged = Boolean(properties.flagged);
+      }
+      
+      if (properties.sequential !== undefined) {
+        project.sequential = Boolean(properties.sequential);
+      }
+      
+      if (properties.completedByChildren !== undefined) {
+        project.completedByChildren = Boolean(properties.completedByChildren);
+      }
+      
+      if (properties.estimatedMinutes !== undefined && typeof properties.estimatedMinutes === 'number') {
+        project.estimatedMinutes = properties.estimatedMinutes;
+      }
+      
+      // Handle tags if provided
+      if (properties.tagIds && Array.isArray(properties.tagIds)) {
+        for (const tagId of properties.tagIds) {
+          const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+          if (tag) {
+            project.addTag(tag);
+          } else {
+            console.log(`[WARNING] Tag not found: ${tagId}`);
+          }
+        }
+      }
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('project', bareId(project.id));
+      if (folderId) {
+        invalidateOrganizationalCache('folder', folderId);
+      }
+      invalidateOrganizationalCache('global', null); // Global cache clear for new project
+      
+      const result = {
+        projectId: bareId(project.id),
+        projectName: project.name,
+        folderId: project.parentFolder ? bareId(project.parentFolder.id) : null,
+        folderName: project.parentFolder ? project.parentFolder.name : null,
+        status: project.status.name,
+        sequential: project.sequential,
+        completedByChildren: project.completedByChildren,
+        created: true,
+        taskCount: project.flattenedTasks.length,
+        flagged: project.flagged,
+        dueDate: project.dueDate ? project.dueDate.toISOString() : null,
+        deferDate: project.deferDate ? project.deferDate.toISOString() : null,
+        estimatedMinutes: project.estimatedMinutes,
+        note: project.note || "",
+        tagIds: Array.from(project.tags).map(t => bareId(t.id))
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('createProject', startTime, false);
+      console.log(`[TIMING] createProject completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] createProject failed: ${error.message}`);
+      throw new Error(`Failed to create project: ${error.message}`);
+    }
+  };
+  
+  lib.validateProjectCreation = params => {
+    const projectName = params.name;
+    const folderId = params.folderId;
+    
+    if (!projectName || typeof projectName !== 'string' || projectName.trim() === '') {
+      return { valid: false, error: "Project name is required and must be a non-empty string" };
+    }
+    
+    // Check if target folder exists (if specified)
+    if (folderId) {
+      const targetFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === folderId
+      );
+      if (!targetFolder) {
+        return { valid: false, error: `Target folder not found: ${folderId}` };
+      }
+    }
+    
+    // Check for duplicate project names
+    const trimmedName = projectName.trim();
+    const existingProject = flattenedProjects.find(p => p.name === trimmedName);
+    if (existingProject) {
+      return { 
+        valid: false, 
+        error: `A project with the name "${trimmedName}" already exists`,
+        existingProjectId: bareId(existingProject.id)
+      };
+    }
+    
+    // Validate properties if provided
+    const properties = params.properties || {};
+    const warnings = [];
+    
+    if (properties.dueDate) {
+      try {
+        new Date(properties.dueDate);
+      } catch (e) {
+        warnings.push(`Invalid due date format: ${properties.dueDate}`);
+      }
+    }
+    
+    if (properties.deferDate) {
+      try {
+        new Date(properties.deferDate);
+      } catch (e) {
+        warnings.push(`Invalid defer date format: ${properties.deferDate}`);
+      }
+    }
+    
+    if (properties.tagIds && Array.isArray(properties.tagIds)) {
+      const invalidTagIds = [];
+      for (const tagId of properties.tagIds) {
+        const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+        if (!tag) {
+          invalidTagIds.push(tagId);
+        }
+      }
+      if (invalidTagIds.length > 0) {
+        warnings.push(`Invalid tag IDs: ${invalidTagIds.join(', ')}`);
+      }
+    }
+    
+    return { 
+      valid: true,
+      trimmedName: trimmedName,
+      targetFolderId: folderId || null,
+      warnings: warnings.length > 0 ? warnings : undefined
+    };
+  };
+  
+  lib.setProjectProperties = params => {
+    const projectId = params.projectId;
+    const properties = params.properties || {};
+    
+    if (!projectId) {
+      throw new Error("projectId parameter is required");
+    }
+    
+    const project = flattenedProjects.find(p => bareId(p.id) === projectId);
+    if (!project) {
+      throw new Error(`Project not found: ${projectId}`);
+    }
+    
+    const originalProperties = {
+      name: project.name,
+      note: project.note,
+      flagged: project.flagged,
+      sequential: project.sequential,
+      completedByChildren: project.completedByChildren,
+      dueDate: project.dueDate,
+      deferDate: project.deferDate,
+      estimatedMinutes: project.estimatedMinutes
+    };
+    
+    try {
+      // Update properties
+      if (properties.name !== undefined) {
+        project.name = String(properties.name);
+      }
+      
+      if (properties.note !== undefined) {
+        project.note = String(properties.note);
+      }
+      
+      if (properties.flagged !== undefined) {
+        project.flagged = Boolean(properties.flagged);
+      }
+      
+      if (properties.sequential !== undefined) {
+        project.sequential = Boolean(properties.sequential);
+      }
+      
+      if (properties.completedByChildren !== undefined) {
+        project.completedByChildren = Boolean(properties.completedByChildren);
+      }
+      
+      if (properties.dueDate !== undefined) {
+        if (properties.dueDate === null) {
+          project.dueDate = null;
+        } else {
+          project.dueDate = new Date(properties.dueDate);
+        }
+      }
+      
+      if (properties.deferDate !== undefined) {
+        if (properties.deferDate === null) {
+          project.deferDate = null;
+        } else {
+          project.deferDate = new Date(properties.deferDate);
+        }
+      }
+      
+      if (properties.estimatedMinutes !== undefined) {
+        if (properties.estimatedMinutes === null) {
+          project.estimatedMinutes = null;
+        } else {
+          project.estimatedMinutes = Number(properties.estimatedMinutes);
+        }
+      }
+      
+      // Handle tag changes
+      if (properties.tagIds !== undefined) {
+        // Clear existing tags
+        project.clearTags();
+        
+        // Add new tags
+        if (Array.isArray(properties.tagIds)) {
+          for (const tagId of properties.tagIds) {
+            const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+            if (tag) {
+              project.addTag(tag);
+            }
+          }
+        }
+      }
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('project', projectId);
+      if (project.parentFolder) {
+        invalidateOrganizationalCache('folder', bareId(project.parentFolder.id));
+      }
+      
+      return {
+        projectId: bareId(project.id),
+        projectName: project.name,
+        updated: true,
+        changes: Object.keys(properties),
+        currentProperties: {
+          name: project.name,
+          note: project.note,
+          flagged: project.flagged,
+          sequential: project.sequential,
+          completedByChildren: project.completedByChildren,
+          dueDate: project.dueDate ? project.dueDate.toISOString() : null,
+          deferDate: project.deferDate ? project.deferDate.toISOString() : null,
+          estimatedMinutes: project.estimatedMinutes,
+          tagIds: Array.from(project.tags).map(t => bareId(t.id))
+        }
+      };
+      
+    } catch (error) {
+      console.log(`[ERROR] setProjectProperties failed: ${error.message}`);
+      throw new Error(`Failed to set project properties: ${error.message}`);
+    }
+  };
 
   lib.request = raw => {
     let msg;

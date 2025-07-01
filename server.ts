@@ -575,6 +575,71 @@ server.tool(
   }
 );
 
+server.tool(
+  "createProject",
+  "Create a new project with optional folder assignment, positioning, and property setting",
+  {
+    name: z.string().describe("Project name (required, non-empty string)"),
+    folderId: z.string().optional().describe("Folder UUID to create project in (omit for library root)"),
+    position: z.number().int().min(0).optional().describe("Position within folder or library (0-based index)"),
+    properties: z.object({
+      note: z.string().optional().describe("Project note/description"),
+      dueDate: z.string().optional().describe("ISO due date"),
+      deferDate: z.string().optional().describe("ISO defer date"),
+      flagged: z.boolean().optional().describe("Whether to flag the project"),
+      sequential: z.boolean().optional().describe("Whether tasks complete in sequence (true) or parallel (false)"),
+      completedByChildren: z.boolean().optional().describe("Whether project auto-completes when last task is done"),
+      estimatedMinutes: z.number().positive().optional().describe("Estimated duration in minutes"),
+      tagIds: z.array(z.string()).optional().describe("Array of tag UUIDs to assign to project")
+    }).optional().describe("Optional project properties to set during creation")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "createProject", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateProjectCreation",
+  "Validate project creation parameters before execution, checking for duplicates and invalid properties",
+  {
+    name: z.string().describe("Project name to validate"),
+    folderId: z.string().optional().describe("Target folder UUID (omit for library root)"),
+    properties: z.object({
+      dueDate: z.string().optional().describe("ISO due date to validate"),
+      deferDate: z.string().optional().describe("ISO defer date to validate"),
+      tagIds: z.array(z.string()).optional().describe("Array of tag UUIDs to validate")
+    }).optional().describe("Optional project properties to validate")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateProjectCreation", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "setProjectProperties",
+  "Update properties of an existing project",
+  {
+    projectId: z.string().describe("Project UUID to update"),
+    properties: z.object({
+      name: z.string().optional().describe("New project name"),
+      note: z.string().optional().describe("Project note/description"),
+      dueDate: z.string().nullable().optional().describe("ISO due date (null to clear)"),
+      deferDate: z.string().nullable().optional().describe("ISO defer date (null to clear)"),
+      flagged: z.boolean().optional().describe("Whether to flag the project"),
+      sequential: z.boolean().optional().describe("Whether tasks complete in sequence (true) or parallel (false)"),
+      completedByChildren: z.boolean().optional().describe("Whether project auto-completes when last task is done"),
+      estimatedMinutes: z.number().nullable().optional().describe("Estimated duration in minutes (null to clear)"),
+      tagIds: z.array(z.string()).optional().describe("Array of tag UUIDs to assign to project (replaces existing tags)")
+    }).describe("Project properties to update")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "setProjectProperties", args });
+    return asJsonText(result);
+  }
+);
+
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 
 server.tool(

@@ -11,7 +11,7 @@ This document lists all tasks associated with PBI 4.
 | 4-1 | [Implement folder creation and basic management](./4-1.md) | Done | Create folders with optional parent folders and positioning |
 | 4-2 | [Implement project movement between folders](./4-2.md) | Done | Move projects between folders with position control |
 | 4-3 | [Implement folder deletion with project handling](./4-3.md) | Done | Delete folders with options for moving contained projects |
-| 4-4 | [Implement project creation with folder assignment](./4-4.md) | Proposed | Create new projects with optional folder placement |
+| 4-4 | [Implement project creation with folder assignment](./4-4.md) | Done | Create new projects with optional folder placement |
 | 4-5 | [Implement task-to-project conversion](./4-5.md) | Proposed | Convert existing tasks into projects with subtask preservation |
 | 4-6 | [Implement task movement between projects](./4-6.md) | Proposed | Move tasks between projects while maintaining relationships |
 | 4-7 | [Implement subtask creation and management](./4-7.md) | Proposed | Create and manage parent-child task relationships |
