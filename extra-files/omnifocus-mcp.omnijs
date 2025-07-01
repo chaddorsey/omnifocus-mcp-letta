@@ -3253,6 +3253,196 @@
       note: project.note || ""
     };
   };
+  
+  // ===== FOLDER DELETION METHODS (Task 4-3) =====
+  
+  lib.deleteFolder = params => {
+    const startTime = Date.now();
+    
+    if (!params.folderId || typeof params.folderId !== 'string') {
+      throw new Error("Folder ID is required and must be a string");
+    }
+    
+    const folderId = params.folderId;
+    const moveProjectsTo = params.moveProjectsTo; // null for library root, or target folder ID
+    const confirmDeletion = params.confirmDeletion; // Required explicit confirmation
+    
+    if (!confirmDeletion) {
+      throw new Error("Folder deletion requires explicit confirmation. Set confirmDeletion to true.");
+    }
+    
+    try {
+      // Find the folder to delete
+      const folder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === folderId
+      );
+      
+      if (!folder) {
+        throw new Error(`Folder not found: ${folderId}`);
+      }
+      
+      // Get all projects in the folder that need to be moved
+      const projectsToMove = Array.from(folder.flattenedProjects);
+      const originalFolderName = folder.name;
+      
+      console.log(`[INFO] deleteFolder: Found ${projectsToMove.length} projects in folder "${originalFolderName}"`);
+      
+      // If there are projects, move them before deletion
+      if (projectsToMove.length > 0) {
+        let targetInsertionLocation = null;
+        
+        if (moveProjectsTo) {
+          // Move to specified target folder
+          const targetFolder = flattenedSections.find(f => 
+            f.constructor.name === 'Folder' && bareId(f.id) === moveProjectsTo
+          );
+          
+          if (!targetFolder) {
+            throw new Error(`Target folder for projects not found: ${moveProjectsTo}`);
+          }
+          
+          targetInsertionLocation = targetFolder.ending;
+          console.log(`[INFO] deleteFolder: Moving projects to folder "${targetFolder.name}"`);
+        } else {
+          // Move to library root
+          targetInsertionLocation = library.ending;
+          console.log(`[INFO] deleteFolder: Moving projects to library root`);
+        }
+        
+        // Move all projects to the target location
+        moveSections(projectsToMove, targetInsertionLocation);
+        
+        // Invalidate caches for moved projects
+        projectsToMove.forEach(project => {
+          invalidateOrganizationalCache('project', bareId(project.id));
+        });
+      }
+      
+      // Now delete the empty folder
+      deleteObject(folder);
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('folder', folderId);
+      invalidateOrganizationalCache('global', null); // Global cache clear for safety
+      
+      const result = {
+        folderId: folderId,
+        folderName: originalFolderName,
+        deleted: true,
+        projectsMoved: projectsToMove.length,
+        moveTargetFolderId: moveProjectsTo || null,
+        movedProjects: projectsToMove.map(p => ({
+          id: bareId(p.id),
+          name: p.name
+        }))
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('deleteFolder', startTime, false);
+      console.log(`[TIMING] deleteFolder completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] deleteFolder failed: ${error.message}`);
+      throw new Error(`Failed to delete folder: ${error.message}`);
+    }
+  };
+  
+  lib.validateFolderDeletion = params => {
+    const folderId = params.folderId;
+    
+    if (!folderId || typeof folderId !== 'string') {
+      return { valid: false, error: "Folder ID is required and must be a string" };
+    }
+    
+    // Check if folder exists
+    const folder = flattenedSections.find(f => 
+      f.constructor.name === 'Folder' && bareId(f.id) === folderId
+    );
+    
+    if (!folder) {
+      return { valid: false, error: `Folder not found: ${folderId}` };
+    }
+    
+    const projectsInFolder = Array.from(folder.flattenedProjects);
+    const subfolders = Array.from(folder.flattenedFolders);
+    
+    // Check if target folder exists (if specified)
+    const moveProjectsTo = params.moveProjectsTo;
+    if (moveProjectsTo) {
+      const targetFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === moveProjectsTo
+      );
+      if (!targetFolder) {
+        return { valid: false, error: `Target folder not found: ${moveProjectsTo}` };
+      }
+      
+      // Check for circular dependency
+      if (moveProjectsTo === folderId) {
+        return { valid: false, error: "Cannot move projects to the folder being deleted" };
+      }
+    }
+    
+    return {
+      valid: true,
+      folderName: folder.name,
+      projectCount: projectsInFolder.length,
+      subfolderCount: subfolders.length,
+      isEmpty: projectsInFolder.length === 0 && subfolders.length === 0,
+      projects: projectsInFolder.map(p => ({
+        id: bareId(p.id),
+        name: p.name
+      })),
+      subfolders: subfolders.map(f => ({
+        id: bareId(f.id),
+        name: f.name
+      })),
+      canDelete: subfolders.length === 0, // Can only delete if no subfolders
+      requiresProjectMove: projectsInFolder.length > 0
+    };
+  };
+  
+  lib.getFolderProjects = params => {
+    const folderId = params.folderId;
+    
+    if (!folderId) {
+      throw new Error("folderId parameter is required");
+    }
+    
+    const folder = flattenedSections.find(f => 
+      f.constructor.name === 'Folder' && bareId(f.id) === folderId
+    );
+    
+    if (!folder) {
+      throw new Error(`Folder not found: ${folderId}`);
+    }
+    
+    const directProjects = Array.from(folder.projects);
+    const allProjects = Array.from(folder.flattenedProjects);
+    
+    return {
+      folderId: bareId(folder.id),
+      folderName: folder.name,
+      directProjectCount: directProjects.length,
+      totalProjectCount: allProjects.length,
+      directProjects: directProjects.map(p => ({
+        id: bareId(p.id),
+        name: p.name,
+        status: p.status.name,
+        taskCount: p.flattenedTasks.length,
+        completed: p.completed
+      })),
+      allProjects: allProjects.map(p => ({
+        id: bareId(p.id),
+        name: p.name,
+        status: p.status.name,
+        taskCount: p.flattenedTasks.length,
+        completed: p.completed,
+        parentFolderId: p.parentFolder ? bareId(p.parentFolder.id) : null
+      }))
+    };
+  };
 
   lib.request = raw => {
     let msg;

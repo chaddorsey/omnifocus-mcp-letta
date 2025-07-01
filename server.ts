@@ -536,6 +536,45 @@ server.tool(
   }
 );
 
+server.tool(
+  "deleteFolder",
+  "Delete a folder with safe handling of contained projects. Requires explicit confirmation to prevent accidental data loss.",
+  {
+    folderId: z.string().describe("Folder UUID to delete"),
+    moveProjectsTo: z.string().optional().describe("Target folder UUID to move contained projects to (omit for library root)"),
+    confirmDeletion: z.boolean().describe("Required explicit confirmation flag - must be true to proceed with deletion")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "deleteFolder", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "validateFolderDeletion",
+  "Validate folder deletion before execution, checking for contained projects and subfolders",
+  {
+    folderId: z.string().describe("Folder UUID to validate deletion for"),
+    moveProjectsTo: z.string().optional().describe("Target folder UUID for contained projects (omit for library root)")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "validateFolderDeletion", args });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
+  "getFolderProjects",
+  "Get detailed information about all projects contained within a folder",
+  {
+    folderId: z.string().describe("Folder UUID to get projects for")
+  },
+  async (args) => {
+    const result = await callOmniFocus({ command: "getFolderProjects", args });
+    return asJsonText(result);
+  }
+);
+
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 
 server.tool(
