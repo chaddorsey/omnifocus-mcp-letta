@@ -24,7 +24,7 @@ This document lists all tasks associated with PBI 1.
 | 1-14    | [Add exclusion filters to queryTasks and searchTasks](./1-14.md) | Done | Implement excludeProjectIds, excludeTagIds, excludeFolderIds parameters |
 | 1-15    | [Register enhanced exclusion filters in MCP server](./1-15.md) | Done | Update server schemas with exclusion filter parameters and validation |
 | 1-16    | [Implement boolean tag logic for advanced filtering](./1-16.md) | Done | Add requireAllTags, requireAnyTags, excludeAllTags for complex tag operations |
-| 1-17    | [Enhance searchTasks with queryTasks filter integration](./1-17.md) | Proposed | Add date, duration, and status filters to searchTasks for unified querying |
+| 1-17    | [Enhance searchTasks with queryTasks filter integration](./1-17.md) | Review | Add date, duration, and status filters to searchTasks for unified querying |
 | 1-18    | [Implement universalQuery unified method](./1-18.md) | Proposed | Create single method combining search and filtering with optimized performance |
 | 1-19    | [Fix task projectID null issue using containingProject](./1-19.md) | Done | Replace t.project with t.containingProject in task serialization to fix null projectID issues |
 | 1-20    | [Add advanced status and metadata filtering](./1-20.md) | Done | Implement hasEstimate, hasNotes, isOverdue, isDueToday filtering capabilities |

@@ -215,7 +215,7 @@ server.tool("deleteTask", "Permanently delete an OmniFocus task", {
     const result = await callOmniFocus({ command: "deleteTask", args: { taskId, force } });
     return asJsonText(result);
 });
-server.tool("searchTasks", "Search tasks with full-text matching, exclusion filtering, and advanced metadata filters. Returns scored results with match type information.", {
+server.tool("searchTasks", "Search tasks with full-text matching, exclusion filtering, date/duration/status filters, and advanced metadata filters. Returns scored results with match type information.", {
     query: z.string().describe("Search query to match against task names and notes"),
     scope: z.enum(['all', 'project', 'tag']).optional().describe("Search scope (default: all)"),
     projectId: z.string().optional().describe("Project UUID when scope is 'project'"),
@@ -234,6 +234,19 @@ server.tool("searchTasks", "Search tasks with full-text matching, exclusion filt
     excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from search results"),
     excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
     excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out"),
+    // Date range filters - Task 1-17
+    dueBefore: z.string().optional().describe("ISO date string for due date upper bound (find tasks due before this date)"),
+    dueAfter: z.string().optional().describe("ISO date string for due date lower bound (find tasks due after this date)"),
+    deferBefore: z.string().optional().describe("ISO date string for defer date upper bound (find tasks deferred before this date)"),
+    deferAfter: z.string().optional().describe("ISO date string for defer date lower bound (find tasks deferred after this date)"),
+    // Duration filters - Task 1-17
+    minDuration: z.number().positive().optional().describe("Minimum estimated duration in minutes"),
+    maxDuration: z.number().positive().optional().describe("Maximum estimated duration in minutes"),
+    // Status filters - Task 1-17
+    flagged: z.boolean().optional().describe("Filter for flagged tasks (true=only flagged, false=only unflagged)"),
+    completed: z.boolean().optional().describe("Include completed tasks (true=only completed, false=only incomplete)"),
+    blocked: z.boolean().optional().describe("Filter for blocked tasks (true=only blocked, false=only unblocked)"),
+    dropped: z.boolean().optional().describe("Filter for dropped tasks (true=only dropped, false=only active)"),
     // Advanced metadata filters - Task 1-20
     hasEstimate: z.boolean().optional().describe("Filter for tasks with/without time estimates (true=has estimate, false=no estimate)"),
     minEstimate: z.number().positive().max(1440).optional().describe("Minimum time estimate in minutes (1-1440)"),
