@@ -183,6 +183,12 @@ server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     projectId: z.string().optional().describe("Scope query to specific project UUID"),
     tagId: z.string().optional().describe("Scope query to specific tag UUID"),
+    tagCombination: z.object({
+        and: z.array(z.string()).optional().describe("All of these tag UUIDs must be present"),
+        or: z.array(z.string()).optional().describe("At least one of these tag UUIDs must be present"),
+        any: z.array(z.string()).optional().describe("Legacy: equivalent to 'or' - at least one tag UUID must be present"),
+        not: z.array(z.string()).optional().describe("None of these tag UUIDs can be present")
+    }).optional().describe("Complex tag filtering with boolean logic (AND/OR/NOT operations)"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)"),
     excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from results"),
     excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
@@ -214,6 +220,12 @@ server.tool("searchTasks", "Search tasks with full-text matching, exclusion filt
     scope: z.enum(['all', 'project', 'tag']).optional().describe("Search scope (default: all)"),
     projectId: z.string().optional().describe("Project UUID when scope is 'project'"),
     tagId: z.string().optional().describe("Tag UUID when scope is 'tag'"),
+    tagCombination: z.object({
+        and: z.array(z.string()).optional().describe("All of these tag UUIDs must be present"),
+        or: z.array(z.string()).optional().describe("At least one of these tag UUIDs must be present"),
+        any: z.array(z.string()).optional().describe("Legacy: equivalent to 'or' - at least one tag UUID must be present"),
+        not: z.array(z.string()).optional().describe("None of these tag UUIDs can be present")
+    }).optional().describe("Complex tag filtering with boolean logic (AND/OR/NOT operations)"),
     fuzzy: z.boolean().optional().describe("Enable fuzzy matching for typos (default: true)"),
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),

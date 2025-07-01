@@ -275,6 +275,65 @@
     return true;
   }
 
+  // Boolean tag logic helper functions for Task 1-16
+  function matchesTagCombination(task, tagCombination) {
+    if (!tagCombination) return true;
+    
+    const taskTagIds = new Set(task.tags.map(tag => bareId(tag.id)));
+    
+    // AND logic: ALL specified tags must be present
+    if (tagCombination.and && tagCombination.and.length > 0) {
+      if (!tagCombination.and.every(tagId => taskTagIds.has(tagId))) {
+        return false;
+      }
+    }
+    
+    // OR logic: AT LEAST ONE specified tag must be present
+    if (tagCombination.or && tagCombination.or.length > 0) {
+      if (!tagCombination.or.some(tagId => taskTagIds.has(tagId))) {
+        return false;
+      }
+    }
+    
+    // Legacy 'any' support (equivalent to OR)
+    if (tagCombination.any && tagCombination.any.length > 0) {
+      if (!tagCombination.any.some(tagId => taskTagIds.has(tagId))) {
+        return false;
+      }
+    }
+    
+    // NOT logic: NONE of the specified tags can be present
+    if (tagCombination.not && tagCombination.not.length > 0) {
+      if (tagCombination.not.some(tagId => taskTagIds.has(tagId))) {
+        return false;
+      }
+    }
+    
+    return true;
+  }
+
+  function validateTagCombination(tagCombination) {
+    if (!tagCombination) return [];
+    
+    const allTagIds = [
+      ...(tagCombination.and || []),
+      ...(tagCombination.or || []),
+      ...(tagCombination.any || []),
+      ...(tagCombination.not || [])
+    ];
+    
+    // Validate that all tag IDs exist
+    const invalidTags = [];
+    for (const tagId of allTagIds) {
+      const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+      if (!tag) {
+        invalidTags.push(tagId);
+      }
+    }
+    
+    return invalidTags;
+  }
+
   function serializeTask(t) {
     return {
       id:        bareId(t.id),
@@ -412,13 +471,26 @@
     const excludeTagSet = new Set(excludeTagIds);
     const excludeFolderSet = new Set(excludeFolderIds);
 
+    // Validate tag combination if provided - Task 1-16
+    if (params.tagCombination) {
+      const invalidTags = validateTagCombination(params.tagCombination);
+      if (invalidTags.length > 0) {
+        throw new Error(`Invalid tag IDs: ${invalidTags.join(', ')}`);
+      }
+    }
+
     // Start with most efficient dataset
     let sourceTasks;
     if (params.projectId) {
       const proj = flattenedProjects.find(p => bareId(p.id) === params.projectId);
       if (!proj) throw new Error("Unknown project ID: " + params.projectId);
       sourceTasks = proj.flattenedTasks;
+    } else if (params.tagCombination) {
+      // For tag combinations, use all tasks and filter in the main loop
+      // This handles complex AND/OR/NOT logic efficiently
+      sourceTasks = flattenedTasks;
     } else if (params.tagId) {
+      // Legacy single tag support for backward compatibility
       const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
       if (!tag) throw new Error("Unknown tag ID: " + params.tagId);
       // Pre-filter by tag to reduce dataset size
@@ -500,6 +572,15 @@
       // Availability filter using helper function
       if (params.isAvailable !== undefined) {
         if (isAvailableNow(t) !== params.isAvailable) continue;
+      }
+      
+      // Boolean tag combination filtering - Task 1-16
+      if (params.tagCombination) {
+        if (!matchesTagCombination(t, params.tagCombination)) continue;
+      } else if (params.tagId && params.projectId) {
+        // Legacy tagId filtering when both projectId and tagId are specified
+        // (sourceTasks was pre-filtered by project, so we need to check tag here)
+        if (!t.tags.some(taskTag => bareId(taskTag.id) === params.tagId)) continue;
       }
       
       // Exclusion filters - apply after all other filters for efficiency
@@ -1354,6 +1435,14 @@
     const normalizedQuery = query.toLowerCase().trim();
     const queryWords = normalizedQuery.split(/\s+/);
     
+    // Validate tag combination if provided - Task 1-16  
+    if (params.tagCombination) {
+      const invalidTags = validateTagCombination(params.tagCombination);
+      if (invalidTags.length > 0) {
+        throw new Error(`Invalid tag IDs: ${invalidTags.join(', ')}`);
+      }
+    }
+
     // Get tasks to search - check specific parameters first, then scope
     let searchTasks = [];
     if (params.projectId) {
@@ -1362,7 +1451,25 @@
         throw new Error(`Project not found with ID: ${params.projectId}`);
       }
       searchTasks = Array.from(project.flattenedTasks);
+      
+      // Apply tag combination filtering to project tasks if specified
+      if (params.tagCombination) {
+        searchTasks = searchTasks.filter(task => 
+          matchesTagCombination(task, params.tagCombination)
+        );
+      } else if (params.tagId) {
+        // Legacy tag filtering for project tasks
+        searchTasks = searchTasks.filter(task => 
+          task.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
+        );
+      }
+    } else if (params.tagCombination) {
+      // For tag combinations, use all tasks and filter by combination
+      searchTasks = Array.from(flattenedTasks).filter(task => 
+        matchesTagCombination(task, params.tagCombination)
+      );
     } else if (params.tagId) {
+      // Legacy single tag support for backward compatibility
       const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
       if (!tag) {
         throw new Error(`Tag not found with ID: ${params.tagId}`);
