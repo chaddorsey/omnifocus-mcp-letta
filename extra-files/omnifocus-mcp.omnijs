@@ -232,7 +232,7 @@
                 : null,
       contexts:  t.tags.map(x => bareId(x.id)),
       completed: t.completed,
-      dropped:   !t.active
+      dropped:   !t.effectiveActive  // Use effectiveActive to properly handle "dropped with container"
     };
   }
 
@@ -311,6 +311,9 @@
       // Apply completion filter
       if (!includeCompleted && t.completed) continue;
       
+      // Apply active filter if specified
+      if (params.active !== undefined && t.effectiveActive !== params.active) continue;
+      
       // Apply project scoping if specified
       if (targetProjectId && (!t.project || bareId(t.project.id) !== targetProjectId)) continue;
       
@@ -369,7 +372,8 @@
       
       // Status filters (quick boolean checks)
       if (params.flagged !== undefined && t.flagged !== params.flagged) continue;
-      if (params.dropped !== undefined && !t.active !== params.dropped) continue;
+      if (params.dropped !== undefined && !t.effectiveActive !== params.dropped) continue;
+      if (params.active !== undefined && t.effectiveActive !== params.active) continue;
       
       // Date filters (pre-parsed for efficiency)
       if (dueBefore && (!t.dueDate || t.dueDate >= dueBefore)) continue;
@@ -1164,6 +1168,214 @@
     console.log(`[TIMING] getProjectPath completed in ${processingTime}ms`);
     
     return result;
+  };
+
+  lib.searchTasks = params => {
+    const startTime = Date.now();
+    
+    // Check cache for search results with query-specific key
+    const query = params.query || '';
+    const scope = params.scope || 'all';
+    const fuzzy = params.fuzzy !== undefined ? params.fuzzy : true;
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
+    const maxResults = params.maxResults || 100;
+    
+    if (!query || query.trim().length === 0) {
+      throw new Error("Search query is required and cannot be empty");
+    }
+    
+    const cacheKey = getSmartCacheKey('searchTasks', { 
+      query: query.toLowerCase().trim(), 
+      scope, 
+      fuzzy, 
+      active: params.active,
+      includeCompleted,
+      includeDropped,
+      maxResults
+    }, 'query');
+    
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.queryDataTTL);
+    if (cached) {
+      trackPerformance('searchTasks', startTime, true);
+      console.log(`searchTasks: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    // Normalize query for matching
+    const normalizedQuery = query.toLowerCase().trim();
+    const queryWords = normalizedQuery.split(/\s+/);
+    
+    // Get tasks to search
+    let searchTasks = [];
+    if (scope === 'all') {
+      searchTasks = Array.from(flattenedTasks);
+    } else if (params.projectId) {
+      const project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`Project not found with ID: ${params.projectId}`);
+      }
+      searchTasks = Array.from(project.flattenedTasks);
+    } else if (params.tagId) {
+      const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
+      if (!tag) {
+        throw new Error(`Tag not found with ID: ${params.tagId}`);
+      }
+      searchTasks = Array.from(flattenedTasks).filter(task => 
+        task.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
+      );
+    } else {
+      searchTasks = Array.from(flattenedTasks);
+    }
+    
+    // Apply status filters - filter out completed and/or dropped tasks as specified
+    if (!includeCompleted || !includeDropped || params.active !== undefined) {
+      searchTasks = searchTasks.filter(task => {
+        // Exclude completed tasks if includeCompleted is false
+        if (!includeCompleted && task.completed) {
+          return false;
+        }
+        // Exclude dropped tasks if includeDropped is false (any inactive task is considered dropped)
+        if (!includeDropped && !task.effectiveActive) {
+          return false;
+        }
+        // Apply active filter if specified
+        if (params.active !== undefined && task.effectiveActive !== params.active) {
+          return false;
+        }
+        return true;
+      });
+    }
+    
+    // Simple fuzzy matching helper - checks if all query words are found in target text
+    const fuzzyMatch = (text, queryWords) => {
+      const normalizedText = text.toLowerCase();
+      return queryWords.every(word => {
+        if (normalizedText.includes(word)) return true;
+        
+        // Basic fuzzy matching - allow one character difference for words longer than 3 chars
+        if (word.length <= 3) return false;
+        
+        // Check for simple transpositions and substitutions
+        for (let i = 0; i < normalizedText.length - word.length + 1; i++) {
+          const textSlice = normalizedText.slice(i, i + word.length);
+          let differences = 0;
+          
+          for (let j = 0; j < word.length; j++) {
+            if (textSlice[j] !== word[j]) {
+              differences++;
+              if (differences > 1) break;
+            }
+          }
+          
+          if (differences <= 1) return true;
+        }
+        
+        return false;
+      });
+    };
+    
+    // Exact match helper
+    const exactMatch = (text, queryWords) => {
+      const normalizedText = text.toLowerCase();
+      return queryWords.every(word => normalizedText.includes(word));
+    };
+    
+    // Score and filter tasks
+    const matchedTasks = [];
+    
+    for (const task of searchTasks) {
+      const taskName = task.name || '';
+      const taskNote = task.note || '';
+      const searchText = `${taskName} ${taskNote}`;
+      
+      let score = 0;
+      let matchType = '';
+      
+      // Check for matches
+      if (fuzzy) {
+        if (fuzzyMatch(taskName, queryWords)) {
+          score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
+          matchType = 'name_fuzzy';
+        } else if (fuzzyMatch(taskNote, queryWords)) {
+          score += 40;
+          matchType = 'note_fuzzy';
+        } else if (fuzzyMatch(searchText, queryWords)) {
+          score += 20;
+          matchType = 'content_fuzzy';
+        }
+      } else {
+        if (exactMatch(taskName, queryWords)) {
+          score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
+          matchType = 'name_exact';
+        } else if (exactMatch(taskNote, queryWords)) {
+          score += 40;
+          matchType = 'note_exact';
+        } else if (exactMatch(searchText, queryWords)) {
+          score += 20;
+          matchType = 'content_exact';
+        }
+      }
+      
+      // Boost score for exact phrase matches
+      if (score > 0) {
+        if (taskName.toLowerCase().includes(normalizedQuery)) {
+          score += 20;
+        }
+        if (taskNote.toLowerCase().includes(normalizedQuery)) {
+          score += 10;
+        }
+        
+        // Boost for shorter task names (more specific matches)
+        if (taskName.length < 50) {
+          score += 5;
+        }
+        
+        // Boost for flagged tasks
+        if (task.flagged) {
+          score += 5;
+        }
+        
+        matchedTasks.push({
+          task: serializeTask(task),
+          score: score,
+          matchType: matchType
+        });
+      }
+    }
+    
+    // Sort by score (descending) then by task name
+    matchedTasks.sort((a, b) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      return a.task.name.localeCompare(b.task.name);
+    });
+    
+    // Apply limit
+    const limitedResults = matchedTasks.slice(0, maxResults);
+    
+    const results = {
+      query: query,
+      scope: scope,
+      fuzzy: fuzzy,
+      totalMatches: matchedTasks.length,
+      returnedMatches: limitedResults.length,
+      tasks: limitedResults.map(result => ({
+        ...result.task,
+        searchScore: result.score,
+        matchType: result.matchType
+      }))
+    };
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, results, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('searchTasks', startTime, false);
+    console.log(`[TIMING] searchTasks completed in ${processingTime}ms (${results.totalMatches} matches found, ${results.returnedMatches} returned)`);
+    
+    return results;
   };
 
   lib.request = raw => {

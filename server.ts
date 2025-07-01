@@ -74,6 +74,7 @@ server.tool(
   "Return all tasks with a specific OmniFocus tag (context)",
   {
     tagId: z.string().describe("The tag's UUID"),
+    active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
     projectId: z.string().optional().describe("Scope to specific project UUID")
   },
@@ -293,6 +294,7 @@ server.tool(
     flagged: z.boolean().optional().describe("Filter for flagged tasks (true=only flagged, false=only unflagged)"),
     completed: z.boolean().optional().describe("Include completed tasks (true=only completed, false=only incomplete)"),
     blocked: z.boolean().optional().describe("Filter for blocked tasks (true=only blocked, false=only unblocked)"),
+    active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     projectId: z.string().optional().describe("Scope query to specific project UUID"),
     tagId: z.string().optional().describe("Scope query to specific tag UUID"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)")
@@ -313,6 +315,26 @@ server.tool(
   async ({ taskId, force }) => {
     const result = await callOmniFocus({ command: "deleteTask", args: { taskId, force } });
     return asJsonText(result);
+  }
+);
+
+server.tool(
+  "searchTasks",
+  "Search tasks by name and notes with fuzzy matching support. Returns scored results with match type information.",
+  {
+    query: z.string().describe("Search query to match against task names and notes"),
+    scope: z.enum(['all', 'project', 'tag']).optional().describe("Search scope (default: all)"),
+    projectId: z.string().optional().describe("Project UUID when scope is 'project'"),
+    tagId: z.string().optional().describe("Tag UUID when scope is 'tag'"),
+    fuzzy: z.boolean().optional().describe("Enable fuzzy matching for typos (default: true)"),
+    active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
+    includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
+    includeDropped: z.boolean().optional().describe("Include dropped/inactive tasks (default: false)"),
+    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)")
+  },
+  async (args) => {
+    const results = await callOmniFocus({ command: "searchTasks", args });
+    return asJsonText(results);
   }
 );
 

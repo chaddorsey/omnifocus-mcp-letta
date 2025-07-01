@@ -19,4 +19,5 @@ This document lists all tasks associated with PBI 1.
 | 1-9     | [Implement and register deleteTask](./1-9.md) | Done | Implement deleteTask in plugin and register as MCP tool |
 | 1-10    | [Add query performance optimization](./1-10.md) | Done | Implement performance optimization for query operations |
 | 1-11    | [Implement comprehensive error handling](./1-11.md) | Done | Add robust error handling throughout query operations |
-| 1-12    | [E2E foundation operations testing](./1-12.md) | Proposed | Comprehensive testing of all new operations through Claude | 
+| 1-12    | [E2E foundation operations testing](./1-12.md) | Done | Comprehensive testing of all new operations through Claude |
+| 1-13    | [Implement and register searchTasks](./1-13.md) | Done | Full-text search with fuzzy matching for task discovery | 
