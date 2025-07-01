@@ -14,7 +14,7 @@ This document lists all tasks associated with PBI 4.
 | 4-4 | [Implement project creation with folder assignment](./4-4.md) | Done | Create new projects with optional folder placement |
 | 4-5 | [Implement task-to-project conversion](./4-5.md) | Done | Convert existing tasks into projects with subtask preservation |
 | 4-6 | [Implement task movement between projects](./4-6.md) | Done | Move tasks between projects while maintaining relationships |
-| 4-7 | [Implement subtask creation and management](./4-7.md) | Review | Create and manage parent-child task relationships |
+| 4-7 | [Implement subtask creation and management](./4-7.md) | Done | Create and manage parent-child task relationships |
 | 4-8 | [Implement task hierarchy operations](./4-8.md) | Done | Advanced task hierarchy manipulation and restructuring |
 | 4-9 | [Implement hierarchy validation system](./4-9.md) | Proposed | Validate hierarchy integrity and prevent invalid operations |
 | 4-10 | [Implement circular dependency prevention](./4-10.md) | Proposed | Safeguards to prevent circular hierarchies and dependencies |
