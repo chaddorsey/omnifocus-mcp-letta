@@ -313,6 +313,52 @@ server.tool("universalQuery", "Universal query interface combining search and st
     const results = await callOmniFocus({ command: "universalQuery", args });
     return asJsonText(results);
 });
+// ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
+server.tool("getProjectGroupType", "Get the group type (parallel/sequential) for a project's tasks", {
+    projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
+    projectId: z.string().optional().describe("Project UUID (use either projectName or projectId)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getProjectGroupType", args });
+    return asJsonText(result);
+});
+server.tool("setProjectGroupType", "Set whether project tasks complete in parallel (independently) or sequential (dependency chain) order", {
+    projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
+    projectId: z.string().optional().describe("Project UUID (use either projectName or projectId)"),
+    groupType: z.enum(["parallel", "sequential"]).describe("Group type: 'parallel' for independent completion, 'sequential' for dependency chain")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "setProjectGroupType", args });
+    return asJsonText(result);
+});
+server.tool("getProjectCompletionBehavior", "Get whether a project auto-completes when the last task is done or requires manual completion", {
+    projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
+    projectId: z.string().optional().describe("Project UUID (use either projectName or projectId)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getProjectCompletionBehavior", args });
+    return asJsonText(result);
+});
+server.tool("setProjectCompletionBehavior", "Set project completion behavior - whether it auto-completes with last task or requires manual completion", {
+    projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
+    projectId: z.string().optional().describe("Project UUID (use either projectName or projectId)"),
+    completionBehavior: z.enum(["completeWithLastAction", "manual"]).describe("Completion behavior: 'completeWithLastAction' for auto-complete, 'manual' for explicit completion required")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "setProjectCompletionBehavior", args });
+    return asJsonText(result);
+});
+server.tool("getTaskGroupType", "Get the group type (parallel/sequential) for a parent task's subtasks. Only works on tasks that have subtasks.", {
+    taskName: z.string().optional().describe("Task name (use either taskName or taskId)"),
+    taskId: z.string().optional().describe("Task UUID (use either taskName or taskId)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getTaskGroupType", args });
+    return asJsonText(result);
+});
+server.tool("setTaskGroupType", "Set whether subtasks within a parent task complete in parallel (independently) or sequential (dependency chain) order. Only works on tasks that have subtasks.", {
+    taskName: z.string().optional().describe("Task name (use either taskName or taskId)"),
+    taskId: z.string().optional().describe("Task UUID (use either taskName or taskId)"),
+    groupType: z.enum(["parallel", "sequential"]).describe("Group type: 'parallel' for independent subtask completion, 'sequential' for subtask dependency chain")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "setTaskGroupType", args });
+    return asJsonText(result);
+});
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);

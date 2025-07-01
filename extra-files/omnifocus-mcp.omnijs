@@ -2166,6 +2166,452 @@
     return results;
   };
 
+  // ============ PROJECT GROUP TYPE MANAGEMENT (Task 3-5) ============
+  
+  lib.getProjectGroupType = params => {
+    const startTime = Date.now();
+    
+    if (!params.projectName && !params.projectId) {
+      throw new Error("getProjectGroupType: Either projectName or projectId must be provided");
+    }
+    
+    // Create cache key
+    const cacheKey = getSmartCacheKey('getProjectGroupType', {
+      projectName: params.projectName,
+      projectId: params.projectId
+    }, 'project');
+    
+    // Check cache first
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.projectDataTTL);
+    if (cached) {
+      trackPerformance('getProjectGroupType', startTime, true);
+      return cached;
+    }
+    
+    // Find the project
+    let project;
+    if (params.projectId) {
+      project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`getProjectGroupType: Project not found with ID: ${params.projectId}`);
+      }
+    } else {
+      project = flattenedProjects.find(p => p.name === params.projectName);
+      if (!project) {
+        throw new Error(`getProjectGroupType: Project not found with name: ${params.projectName}`);
+      }
+    }
+    
+    // Read the sequential property and convert to group type
+    const groupType = project.sequential ? 'sequential' : 'parallel';
+    
+    // Gather additional metadata
+    const taskCount = project.flattenedTasks.length;
+    const completedTasks = Array.from(project.flattenedTasks).filter(t => t.completed).length;
+    const activeTasks = taskCount - completedTasks;
+    
+    const result = {
+      projectId: bareId(project.id),
+      projectName: project.name,
+      groupType: groupType,
+      metadata: {
+        sequential: project.sequential,  // Include raw boolean for reference
+        taskCount: taskCount,
+        activeTasks: activeTasks,
+        completedTasks: completedTasks,
+        folderName: project.containingProject ? null : (project.folder ? project.folder.name : null),
+        status: project.status.name
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, result, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    trackPerformance('getProjectGroupType', startTime, false);
+    console.log(`[TIMING] getProjectGroupType completed in ${Date.now() - startTime}ms for project: ${project.name}`);
+    
+    return result;
+  };
+  
+  lib.setProjectGroupType = params => {
+    const startTime = Date.now();
+    
+    if (!params.projectName && !params.projectId) {
+      throw new Error("setProjectGroupType: Either projectName or projectId must be provided");
+    }
+    
+    if (!params.groupType) {
+      throw new Error("setProjectGroupType: groupType parameter is required");
+    }
+    
+    // Validate group type value
+    if (params.groupType !== 'parallel' && params.groupType !== 'sequential') {
+      throw new Error(`setProjectGroupType: Invalid groupType '${params.groupType}'. Must be 'parallel' or 'sequential'`);
+    }
+    
+    // Find the project
+    let project;
+    if (params.projectId) {
+      project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`setProjectGroupType: Project not found with ID: ${params.projectId}`);
+      }
+    } else {
+      project = flattenedProjects.find(p => p.name === params.projectName);
+      if (!project) {
+        throw new Error(`setProjectGroupType: Project not found with name: ${params.projectName}`);
+      }
+    }
+    
+    // Convert group type to sequential boolean
+    const newSequentialValue = (params.groupType === 'sequential');
+    const previousGroupType = project.sequential ? 'sequential' : 'parallel';
+    
+    // Only make change if different
+    if (project.sequential !== newSequentialValue) {
+      try {
+        project.sequential = newSequentialValue;
+        
+        // Invalidate related caches
+        invalidateProjectCaches(bareId(project.id));
+        
+        console.log(`[PROJECT] Set group type for '${project.name}' from ${previousGroupType} to ${params.groupType}`);
+      } catch (error) {
+        throw new Error(`setProjectGroupType: Failed to set group type for project '${project.name}': ${error.message}`);
+      }
+    }
+    
+    // Gather updated metadata
+    const taskCount = project.flattenedTasks.length;
+    const completedTasks = Array.from(project.flattenedTasks).filter(t => t.completed).length;
+    const activeTasks = taskCount - completedTasks;
+    
+    const result = {
+      projectId: bareId(project.id),
+      projectName: project.name,
+      previousGroupType: previousGroupType,
+      newGroupType: params.groupType,
+      changed: project.sequential !== (previousGroupType === 'sequential'),
+      metadata: {
+        sequential: project.sequential,
+        taskCount: taskCount,
+        activeTasks: activeTasks,
+        completedTasks: completedTasks,
+        folderName: project.containingProject ? null : (project.folder ? project.folder.name : null),
+        status: project.status.name
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    trackPerformance('setProjectGroupType', startTime, false);
+    console.log(`[TIMING] setProjectGroupType completed in ${Date.now() - startTime}ms for project: ${project.name}`);
+    
+    return result;
+  };
+  
+  // ============ PROJECT COMPLETION BEHAVIOR MANAGEMENT (Task 3-6) ============
+  
+  lib.getProjectCompletionBehavior = params => {
+    const startTime = Date.now();
+    
+    if (!params.projectName && !params.projectId) {
+      throw new Error("getProjectCompletionBehavior: Either projectName or projectId must be provided");
+    }
+    
+    // Create cache key
+    const cacheKey = getSmartCacheKey('getProjectCompletionBehavior', {
+      projectName: params.projectName,
+      projectId: params.projectId
+    }, 'project');
+    
+    // Check cache first
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.projectDataTTL);
+    if (cached) {
+      trackPerformance('getProjectCompletionBehavior', startTime, true);
+      return cached;
+    }
+    
+    // Find the project
+    let project;
+    if (params.projectId) {
+      project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`getProjectCompletionBehavior: Project not found with ID: ${params.projectId}`);
+      }
+    } else {
+      project = flattenedProjects.find(p => p.name === params.projectName);
+      if (!project) {
+        throw new Error(`getProjectCompletionBehavior: Project not found with name: ${params.projectName}`);
+      }
+    }
+    
+    // Read the completedByChildren property and convert to completion behavior
+    const completionBehavior = project.completedByChildren ? 'completeWithLastAction' : 'manual';
+    
+    // Gather additional metadata
+    const taskCount = project.flattenedTasks.length;
+    const completedTasks = Array.from(project.flattenedTasks).filter(t => t.completed).length;
+    const activeTasks = taskCount - completedTasks;
+    
+    const result = {
+      projectId: bareId(project.id),
+      projectName: project.name,
+      completionBehavior: completionBehavior,
+      metadata: {
+        completedByChildren: project.completedByChildren,  // Include raw boolean for reference
+        taskCount: taskCount,
+        activeTasks: activeTasks,
+        completedTasks: completedTasks,
+        projectCompleted: project.completed,
+        folderName: project.containingProject ? null : (project.folder ? project.folder.name : null),
+        status: project.status.name
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, result, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    trackPerformance('getProjectCompletionBehavior', startTime, false);
+    console.log(`[TIMING] getProjectCompletionBehavior completed in ${Date.now() - startTime}ms for project: ${project.name}`);
+    
+    return result;
+  };
+  
+  lib.setProjectCompletionBehavior = params => {
+    const startTime = Date.now();
+    
+    if (!params.projectName && !params.projectId) {
+      throw new Error("setProjectCompletionBehavior: Either projectName or projectId must be provided");
+    }
+    
+    if (!params.completionBehavior) {
+      throw new Error("setProjectCompletionBehavior: completionBehavior parameter is required");
+    }
+    
+    // Validate completion behavior value
+    if (params.completionBehavior !== 'completeWithLastAction' && params.completionBehavior !== 'manual') {
+      throw new Error(`setProjectCompletionBehavior: Invalid completionBehavior '${params.completionBehavior}'. Must be 'completeWithLastAction' or 'manual'`);
+    }
+    
+    // Find the project
+    let project;
+    if (params.projectId) {
+      project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`setProjectCompletionBehavior: Project not found with ID: ${params.projectId}`);
+      }
+    } else {
+      project = flattenedProjects.find(p => p.name === params.projectName);
+      if (!project) {
+        throw new Error(`setProjectCompletionBehavior: Project not found with name: ${params.projectName}`);
+      }
+    }
+    
+    // Convert completion behavior to completedByChildren boolean
+    const newCompletedByChildrenValue = (params.completionBehavior === 'completeWithLastAction');
+    const previousBehavior = project.completedByChildren ? 'completeWithLastAction' : 'manual';
+    
+    // Only make change if different
+    if (project.completedByChildren !== newCompletedByChildrenValue) {
+      try {
+        project.completedByChildren = newCompletedByChildrenValue;
+        
+        // Invalidate related caches
+        invalidateProjectCaches(bareId(project.id));
+        
+        console.log(`[PROJECT] Set completion behavior for '${project.name}' from ${previousBehavior} to ${params.completionBehavior}`);
+      } catch (error) {
+        throw new Error(`setProjectCompletionBehavior: Failed to set completion behavior for project '${project.name}': ${error.message}`);
+      }
+    }
+    
+    // Gather updated metadata
+    const taskCount = project.flattenedTasks.length;
+    const completedTasks = Array.from(project.flattenedTasks).filter(t => t.completed).length;
+    const activeTasks = taskCount - completedTasks;
+    
+    const result = {
+      projectId: bareId(project.id),
+      projectName: project.name,
+      previousCompletionBehavior: previousBehavior,
+      newCompletionBehavior: params.completionBehavior,
+      changed: project.completedByChildren !== (previousBehavior === 'completeWithLastAction'),
+      metadata: {
+        completedByChildren: project.completedByChildren,
+        taskCount: taskCount,
+        activeTasks: activeTasks,
+        completedTasks: completedTasks,
+        projectCompleted: project.completed,
+        folderName: project.containingProject ? null : (project.folder ? project.folder.name : null),
+        status: project.status.name
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    trackPerformance('setProjectCompletionBehavior', startTime, false);
+    console.log(`[TIMING] setProjectCompletionBehavior completed in ${Date.now() - startTime}ms for project: ${project.name}`);
+    
+    return result;
+  };
+  
+  // ============ TASK GROUP TYPE MANAGEMENT (Task 3-7) ============
+  
+  lib.getTaskGroupType = params => {
+    const startTime = Date.now();
+    
+    if (!params.taskName && !params.taskId) {
+      throw new Error("getTaskGroupType: Either taskName or taskId must be provided");
+    }
+    
+    // Create cache key
+    const cacheKey = getSmartCacheKey('getTaskGroupType', {
+      taskName: params.taskName,
+      taskId: params.taskId
+    }, 'task');
+    
+    // Check cache first
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.taskDataTTL);
+    if (cached) {
+      trackPerformance('getTaskGroupType', startTime, true);
+      return cached;
+    }
+    
+    // Find the task
+    let task;
+    if (params.taskId) {
+      task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+      if (!task) {
+        throw new Error(`getTaskGroupType: Task not found with ID: ${params.taskId}`);
+      }
+    } else {
+      task = flattenedTasks.find(t => t.name === params.taskName);
+      if (!task) {
+        throw new Error(`getTaskGroupType: Task not found with name: ${params.taskName}`);
+      }
+    }
+    
+    // Validate task has subtasks
+    const subtaskCount = task.flattenedTasks.length;
+    if (subtaskCount === 0) {
+      throw new Error(`getTaskGroupType: Task '${task.name}' has no subtasks. Group type only applies to parent tasks with subtasks.`);
+    }
+    
+    // Read the sequential property and convert to group type
+    const groupType = task.sequential ? 'sequential' : 'parallel';
+    
+    // Gather additional metadata
+    const completedSubtasks = Array.from(task.flattenedTasks).filter(t => t.completed).length;
+    const activeSubtasks = subtaskCount - completedSubtasks;
+    
+    const result = {
+      taskId: bareId(task.id),
+      taskName: task.name,
+      groupType: groupType,
+      metadata: {
+        sequential: task.sequential,  // Include raw boolean for reference
+        subtaskCount: subtaskCount,
+        activeSubtasks: activeSubtasks,
+        completedSubtasks: completedSubtasks,
+        taskCompleted: task.completed,
+        projectName: task.containingProject ? task.containingProject.name : null,
+        parentTaskName: task.parent ? task.parent.name : null
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, result, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    trackPerformance('getTaskGroupType', startTime, false);
+    console.log(`[TIMING] getTaskGroupType completed in ${Date.now() - startTime}ms for task: ${task.name}`);
+    
+    return result;
+  };
+  
+  lib.setTaskGroupType = params => {
+    const startTime = Date.now();
+    
+    if (!params.taskName && !params.taskId) {
+      throw new Error("setTaskGroupType: Either taskName or taskId must be provided");
+    }
+    
+    if (!params.groupType) {
+      throw new Error("setTaskGroupType: groupType parameter is required");
+    }
+    
+    // Validate group type value
+    if (params.groupType !== 'parallel' && params.groupType !== 'sequential') {
+      throw new Error(`setTaskGroupType: Invalid groupType '${params.groupType}'. Must be 'parallel' or 'sequential'`);
+    }
+    
+    // Find the task
+    let task;
+    if (params.taskId) {
+      task = flattenedTasks.find(t => bareId(t.id) === params.taskId);
+      if (!task) {
+        throw new Error(`setTaskGroupType: Task not found with ID: ${params.taskId}`);
+      }
+    } else {
+      task = flattenedTasks.find(t => t.name === params.taskName);
+      if (!task) {
+        throw new Error(`setTaskGroupType: Task not found with name: ${params.taskName}`);
+      }
+    }
+    
+    // Validate task has subtasks
+    const subtaskCount = task.flattenedTasks.length;
+    if (subtaskCount === 0) {
+      throw new Error(`setTaskGroupType: Task '${task.name}' has no subtasks. Group type only applies to parent tasks with subtasks.`);
+    }
+    
+    // Convert group type to sequential boolean
+    const newSequentialValue = (params.groupType === 'sequential');
+    const previousGroupType = task.sequential ? 'sequential' : 'parallel';
+    
+    // Only make change if different
+    if (task.sequential !== newSequentialValue) {
+      try {
+        task.sequential = newSequentialValue;
+        
+        // Invalidate related caches (task caches)
+        invalidateTaskCaches(bareId(task.id));
+        
+        console.log(`[TASK] Set group type for '${task.name}' from ${previousGroupType} to ${params.groupType}`);
+      } catch (error) {
+        throw new Error(`setTaskGroupType: Failed to set group type for task '${task.name}': ${error.message}`);
+      }
+    }
+    
+    // Gather updated metadata
+    const completedSubtasks = Array.from(task.flattenedTasks).filter(t => t.completed).length;
+    const activeSubtasks = subtaskCount - completedSubtasks;
+    
+    const result = {
+      taskId: bareId(task.id),
+      taskName: task.name,
+      previousGroupType: previousGroupType,
+      newGroupType: params.groupType,
+      changed: task.sequential !== (previousGroupType === 'sequential'),
+      metadata: {
+        sequential: task.sequential,
+        subtaskCount: subtaskCount,
+        activeSubtasks: activeSubtasks,
+        completedSubtasks: completedSubtasks,
+        taskCompleted: task.completed,
+        projectName: task.containingProject ? task.containingProject.name : null,
+        parentTaskName: task.parent ? task.parent.name : null
+      },
+      executionTime: Date.now() - startTime
+    };
+    
+    trackPerformance('setTaskGroupType', startTime, false);
+    console.log(`[TIMING] setTaskGroupType completed in ${Date.now() - startTime}ms for task: ${task.name}`);
+    
+    return result;
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }
