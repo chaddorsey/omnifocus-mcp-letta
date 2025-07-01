@@ -42,3 +42,66 @@ return _res
         fs.rmSync(tmpApple, { force: true });
     }
 }
+// ===== FOLDER OPERATION FUNCTIONS (Task 4-1) =====
+/**
+ * Create a new folder in OmniFocus
+ */
+export async function createFolder(params) {
+    // Client-side validation
+    if (!params.name || typeof params.name !== 'string' || params.name.trim() === '') {
+        throw new Error("Folder name is required and must be a non-empty string");
+    }
+    if (params.position !== undefined && (!Number.isInteger(params.position) || params.position < 0)) {
+        throw new Error("Position must be a non-negative integer");
+    }
+    const result = await callOmniFocus({
+        command: "createFolder",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Validate a folder name before creation
+ */
+export async function validateFolderName(params) {
+    const result = await callOmniFocus({
+        command: "validateFolderName",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * Get folder information by ID
+ */
+export async function getFolderById(params) {
+    if (!params.folderId || typeof params.folderId !== 'string') {
+        throw new Error("folderId is required and must be a string");
+    }
+    const result = await callOmniFocus({
+        command: "getFolderById",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}
+/**
+ * List folders with optional filtering
+ */
+export async function listFolders(params = {}) {
+    const result = await callOmniFocus({
+        command: "listFolders",
+        args: params
+    });
+    if (result.error) {
+        throw new Error(result.error);
+    }
+    return result.result;
+}

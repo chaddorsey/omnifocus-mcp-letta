@@ -2611,6 +2611,469 @@
     
     return result;
   };
+  
+  // ============ PROJECT HIERARCHY NAVIGATION (Task 3-4) ============
+  
+  lib.getProjectHierarchy = params => {
+    const startTime = Date.now();
+    
+    // Check hierarchy cache first with extended TTL for stable hierarchies
+    const cacheKey = getSmartCacheKey('getProjectHierarchy', params, 'hierarchy');
+    const cached = getCachedWithTTL(cacheKey, hierarchyCache, CACHE_CONFIG.hierarchyDataTTL);
+    if (cached) {
+      trackPerformance('getProjectHierarchy', startTime, true);
+      console.log(`getProjectHierarchy: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
+    const maxDepth = params.maxDepth;
+    
+    // Access all folders from the database for path building
+    const allFolders = [];
+    flattenedSections.forEach(section => {
+      if (section.constructor.name === 'Folder') {
+        allFolders.push(section);
+      }
+    });
+    
+    // Helper function to build folder path
+    function buildFolderPath(folder) {
+      const path = [];
+      let current = folder;
+      while (current) {
+        path.unshift(current.name);
+        current = current.parent;
+      }
+      return path;
+    }
+    
+    // Helper function to get folder depth
+    function getFolderDepth(folder) {
+      let depth = 0;
+      let current = folder;
+      while (current) {
+        depth++;
+        current = current.parent;
+      }
+      return depth;
+    }
+    
+    // Process all projects and build hierarchy items
+    const results = [];
+    
+    for (const project of flattenedProjects) {
+      // Apply status filters
+      if (!includeCompleted && project.completed) continue;
+      if (!includeDropped && !project.effectiveActive) continue;
+      
+      // Check depth limit if specified
+      const folderDepth = project.folder ? getFolderDepth(project.folder) : 0;
+      if (maxDepth !== undefined && folderDepth > maxDepth) continue;
+      
+      // Build project hierarchy item
+      const hierarchyItem = {
+        projectId: bareId(project.id),
+        projectName: project.name,
+        projectStatus: project.status.name,
+        completed: project.completed,
+        active: project.effectiveActive,
+        
+        // Folder context
+        folderId: project.folder ? bareId(project.folder.id) : null,
+        folderName: project.folder ? project.folder.name : null,
+        folderPath: project.folder ? buildFolderPath(project.folder) : [],
+        folderDepth: folderDepth,
+        
+        // Project metadata
+        taskCount: project.flattenedTasks.length,
+        activeTaskCount: Array.from(project.flattenedTasks).filter(t => !t.completed && t.effectiveActive).length,
+        completedTaskCount: Array.from(project.flattenedTasks).filter(t => t.completed).length,
+        
+        // Project properties
+        sequential: project.sequential,
+        completedByChildren: project.completedByChildren,
+        
+        // Additional context
+        containingProject: project.containingProject ? {
+          id: bareId(project.containingProject.id),
+          name: project.containingProject.name
+        } : null
+      };
+      
+      results.push(hierarchyItem);
+    }
+    
+    // Sort by folder path then project name for consistent ordering
+    results.sort((a, b) => {
+      const pathCompare = a.folderPath.join('/').localeCompare(b.folderPath.join('/'));
+      return pathCompare !== 0 ? pathCompare : a.projectName.localeCompare(b.projectName);
+    });
+    
+    // Cache the result in hierarchy cache with extended TTL
+    setCachedWithTTL(cacheKey, results, hierarchyCache, CACHE_CONFIG.maxHierarchySize);
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('getProjectHierarchy', startTime, false);
+    console.log(`[TIMING] getProjectHierarchy completed in ${processingTime}ms (${results.length} projects)`);
+    
+    return results;
+  };
+  
+  lib.getProjectTree = params => {
+    const startTime = Date.now();
+    
+    // Check hierarchy cache first with extended TTL for stable hierarchies
+    const cacheKey = getSmartCacheKey('getProjectTree', params, 'hierarchy');
+    const cached = getCachedWithTTL(cacheKey, hierarchyCache, CACHE_CONFIG.hierarchyDataTTL);
+    if (cached) {
+      trackPerformance('getProjectTree', startTime, true);
+      console.log(`getProjectTree: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
+    const foldersOnly = params.foldersOnly !== undefined ? params.foldersOnly : false;
+    
+    // Access all folders from the database
+    const allFolders = [];
+    flattenedSections.forEach(section => {
+      if (section.constructor.name === 'Folder') {
+        allFolders.push(section);
+      }
+    });
+    
+    // Helper function to serialize project for tree
+    function serializeProjectForTree(project) {
+      return {
+        projectId: bareId(project.id),
+        projectName: project.name,
+        projectStatus: project.status.name,
+        completed: project.completed,
+        active: project.effectiveActive,
+        taskCount: project.flattenedTasks.length,
+        activeTaskCount: Array.from(project.flattenedTasks).filter(t => !t.completed && t.effectiveActive).length,
+        completedTaskCount: Array.from(project.flattenedTasks).filter(t => t.completed).length,
+        sequential: project.sequential,
+        completedByChildren: project.completedByChildren
+      };
+    }
+    
+    // Helper function to build tree node
+    function buildTreeNode(folder) {
+      const folderInfo = {
+        folderId: bareId(folder.id),
+        folderName: folder.name,
+        active: folder.active,
+        parentFolderId: folder.parent ? bareId(folder.parent.id) : null
+      };
+      
+      const node = {
+        folder: folderInfo,
+        subfolders: [],
+        projects: foldersOnly ? undefined : []
+      };
+      
+      // Process subfolders recursively
+      for (const subfolder of folder.folders) {
+        if (subfolder.active || includeDropped) {
+          node.subfolders.push(buildTreeNode(subfolder));
+        }
+      }
+      
+      // Add projects if not folders-only mode
+      if (!foldersOnly) {
+        for (const project of folder.projects) {
+          // Apply status filters
+          if (!includeCompleted && project.completed) continue;
+          if (!includeDropped && !project.effectiveActive) continue;
+          
+          node.projects.push(serializeProjectForTree(project));
+        }
+        
+        // Sort projects by name
+        node.projects.sort((a, b) => a.projectName.localeCompare(b.projectName));
+      }
+      
+      // Sort subfolders by name
+      node.subfolders.sort((a, b) => a.folder.folderName.localeCompare(b.folder.folderName));
+      
+      return node;
+    }
+    
+    // Build tree starting from root folders
+    const rootFolders = allFolders.filter(f => !f.parent);
+    const tree = {
+      rootLevel: {
+        folders: [],
+        projects: foldersOnly ? undefined : []
+      }
+    };
+    
+    // Process root-level folders
+    for (const folder of rootFolders) {
+      if (folder.active || includeDropped) {
+        tree.rootLevel.folders.push(buildTreeNode(folder));
+      }
+    }
+    
+    // Add root-level projects (projects not in any folder)
+    if (!foldersOnly) {
+      const rootProjects = flattenedProjects.filter(p => !p.folder);
+      for (const project of rootProjects) {
+        // Apply status filters
+        if (!includeCompleted && project.completed) continue;
+        if (!includeDropped && !project.effectiveActive) continue;
+        
+        tree.rootLevel.projects.push(serializeProjectForTree(project));
+      }
+      
+      // Sort root-level projects by name
+      tree.rootLevel.projects.sort((a, b) => a.projectName.localeCompare(b.projectName));
+    }
+    
+    // Sort root-level folders by name
+    tree.rootLevel.folders.sort((a, b) => a.folder.folderName.localeCompare(b.folder.folderName));
+    
+    // Add summary metadata
+    tree.metadata = {
+      totalFolders: allFolders.length,
+      totalProjects: flattenedProjects.length,
+      includeCompleted: includeCompleted,
+      includeDropped: includeDropped,
+      foldersOnly: foldersOnly,
+      generatedAt: new Date().toISOString()
+    };
+    
+    // Cache the result in hierarchy cache with extended TTL
+    setCachedWithTTL(cacheKey, tree, hierarchyCache, CACHE_CONFIG.maxHierarchySize);
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('getProjectTree', startTime, false);
+    console.log(`[TIMING] getProjectTree completed in ${processingTime}ms`);
+    
+    return tree;
+  };
+
+  // ===== FOLDER MANAGEMENT METHODS (Task 4-1) =====
+  
+  lib.createFolder = params => {
+    const startTime = Date.now();
+    
+    if (!params.name || typeof params.name !== 'string' || params.name.trim() === '') {
+      throw new Error("Folder name is required and must be a non-empty string");
+    }
+    
+    const folderName = params.name.trim();
+    const parentFolderId = params.parentFolderId;
+    const position = params.position; // number for position within parent
+    
+    try {
+      let insertionLocation = null;
+      
+      // Determine insertion location
+      if (parentFolderId) {
+        // Create as child of specified parent folder
+        const parentFolder = flattenedSections.find(f => 
+          f.constructor.name === 'Folder' && bareId(f.id) === parentFolderId
+        );
+        
+        if (!parentFolder) {
+          throw new Error(`Parent folder not found: ${parentFolderId}`);
+        }
+        
+        if (typeof position === 'number') {
+          // Position within parent folder
+          const siblings = Array.from(parentFolder.folders);
+          if (position >= 0 && position < siblings.length) {
+            insertionLocation = siblings[position].before;
+          } else if (position >= siblings.length) {
+            insertionLocation = parentFolder.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${siblings.length}`);
+          }
+        } else {
+          // Default to end of parent folder
+          insertionLocation = parentFolder.ending;
+        }
+      } else {
+        // Create at top level (library)
+        if (typeof position === 'number') {
+          // Position within library
+          const libraryFolders = Array.from(library).filter(item => 
+            item.constructor.name === 'Folder'
+          );
+          if (position >= 0 && position < libraryFolders.length) {
+            insertionLocation = libraryFolders[position].before;
+          } else if (position >= libraryFolders.length) {
+            insertionLocation = library.ending;
+          } else {
+            throw new Error(`Invalid position ${position}. Must be between 0 and ${libraryFolders.length}`);
+          }
+        } else {
+          // Default to end of library
+          insertionLocation = library.ending;
+        }
+      }
+      
+      // Create the new folder
+      const newFolder = new Folder(folderName, insertionLocation);
+      
+      // Invalidate organizational caches
+      invalidateOrganizationalCache('folder', bareId(newFolder.id));
+      
+      const result = {
+        folderId: bareId(newFolder.id),
+        folderName: newFolder.name,
+        parentFolderId: newFolder.parent ? bareId(newFolder.parent.id) : null,
+        active: newFolder.active,
+        created: true
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('createFolder', startTime, false);
+      console.log(`[TIMING] createFolder completed in ${processingTime}ms`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] createFolder failed: ${error.message}`);
+      throw new Error(`Failed to create folder: ${error.message}`);
+    }
+  };
+  
+  lib.validateFolderName = params => {
+    const name = params.name;
+    
+    if (!name || typeof name !== 'string') {
+      return { valid: false, error: "Folder name must be a string" };
+    }
+    
+    const trimmedName = name.trim();
+    
+    if (trimmedName === '') {
+      return { valid: false, error: "Folder name cannot be empty" };
+    }
+    
+    if (trimmedName.length > 255) {
+      return { valid: false, error: "Folder name cannot exceed 255 characters" };
+    }
+    
+    // Check for duplicate names in the target location
+    const parentFolderId = params.parentFolderId;
+    let siblings = [];
+    
+    if (parentFolderId) {
+      const parentFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === parentFolderId
+      );
+      if (!parentFolder) {
+        return { valid: false, error: `Parent folder not found: ${parentFolderId}` };
+      }
+      siblings = Array.from(parentFolder.folders);
+    } else {
+      // Check top-level folders
+      siblings = Array.from(library).filter(item => item.constructor.name === 'Folder');
+    }
+    
+    const duplicateName = siblings.some(folder => folder.name === trimmedName);
+    if (duplicateName) {
+      return { valid: false, error: `A folder named "${trimmedName}" already exists in this location` };
+    }
+    
+    return { valid: true, trimmedName: trimmedName };
+  };
+  
+  lib.getFolderById = params => {
+    const folderId = params.folderId;
+    
+    if (!folderId) {
+      throw new Error("folderId parameter is required");
+    }
+    
+    const folder = flattenedSections.find(f => 
+      f.constructor.name === 'Folder' && bareId(f.id) === folderId
+    );
+    
+    if (!folder) {
+      return null;
+    }
+    
+    return {
+      folderId: bareId(folder.id),
+      folderName: folder.name,
+      parentFolderId: folder.parent ? bareId(folder.parent.id) : null,
+      active: folder.active,
+      status: folder.status.name,
+      subfolderCount: folder.folders.length,
+      projectCount: folder.projects.length,
+      totalSubfoldersCount: folder.flattenedFolders.length,
+      totalProjectsCount: folder.flattenedProjects.length
+    };
+  };
+  
+  lib.listFolders = params => {
+    const startTime = Date.now();
+    
+    // Check cache first
+    const cacheKey = getSmartCacheKey('listFolders', params || {}, 'organizational');
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.organizationalDataTTL);
+    if (cached) {
+      trackPerformance('listFolders', startTime, true);
+      console.log(`listFolders: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const includeDropped = params && params.includeDropped !== undefined ? params.includeDropped : false;
+    const parentFolderId = params && params.parentFolderId;
+    
+    let folders = [];
+    
+    if (parentFolderId) {
+      // Get subfolders of specific parent
+      const parentFolder = flattenedSections.find(f => 
+        f.constructor.name === 'Folder' && bareId(f.id) === parentFolderId
+      );
+      
+      if (!parentFolder) {
+        throw new Error(`Parent folder not found: ${parentFolderId}`);
+      }
+      
+      folders = Array.from(parentFolder.folders);
+    } else {
+      // Get top-level folders
+      folders = Array.from(library).filter(item => item.constructor.name === 'Folder');
+    }
+    
+    // Apply status filter
+    if (!includeDropped) {
+      folders = folders.filter(f => f.active);
+    }
+    
+    const result = folders.map(folder => ({
+      folderId: bareId(folder.id),
+      folderName: folder.name,
+      parentFolderId: folder.parent ? bareId(folder.parent.id) : null,
+      active: folder.active,
+      status: folder.status.name,
+      subfolderCount: folder.folders.length,
+      projectCount: folder.projects.length
+    }));
+    
+    // Sort by name
+    result.sort((a, b) => a.folderName.localeCompare(b.folderName));
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, result, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('listFolders', startTime, false);
+    console.log(`[TIMING] listFolders completed in ${processingTime}ms (${result.length} folders)`);
+    
+    return result;
+  };
 
   lib.request = raw => {
     let msg;

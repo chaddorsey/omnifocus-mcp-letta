@@ -313,6 +313,28 @@ server.tool("universalQuery", "Universal query interface combining search and st
     const results = await callOmniFocus({ command: "universalQuery", args });
     return asJsonText(results);
 });
+// ============ FOLDER MANAGEMENT TOOLS (Task 4-1) ============
+server.tool("createFolder", "Create a new folder in OmniFocus with optional parent folder and positioning", {
+    name: z.string().describe("Folder name (required, non-empty string)"),
+    parentFolderId: z.string().optional().describe("Parent folder UUID for nested folder creation"),
+    position: z.number().int().min(0).optional().describe("Position within parent folder or library (0-based index)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "createFolder", args });
+    return asJsonText(result);
+});
+server.tool("validateFolderName", "Validate a folder name before creation, checking for duplicates and invalid characters", {
+    name: z.string().describe("Folder name to validate"),
+    parentFolderId: z.string().optional().describe("Parent folder UUID to check for duplicate names within")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "validateFolderName", args });
+    return asJsonText(result);
+});
+server.tool("getFolderById", "Get detailed information about a specific folder by its UUID", {
+    folderId: z.string().describe("Folder UUID to retrieve information for")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getFolderById", args });
+    return asJsonText(result);
+});
 // ============ PROJECT & TASK WORKFLOW MANAGEMENT TOOLS (Phase 4: Tasks 3-5, 3-6, 3-7) ============
 server.tool("getProjectGroupType", "Get the group type (parallel/sequential) for a project's tasks", {
     projectName: z.string().optional().describe("Project name (use either projectName or projectId)"),
@@ -357,6 +379,23 @@ server.tool("setTaskGroupType", "Set whether subtasks within a parent task compl
     groupType: z.enum(["parallel", "sequential"]).describe("Group type: 'parallel' for independent subtask completion, 'sequential' for subtask dependency chain")
 }, async (args) => {
     const result = await callOmniFocus({ command: "setTaskGroupType", args });
+    return asJsonText(result);
+});
+// ============ PROJECT HIERARCHY NAVIGATION TOOLS (Task 3-4) ============
+server.tool("getProjectHierarchy", "Get a flat list of all projects with their folder path context. Returns comprehensive project organization data with folder paths, depths, and project metadata for AI analysis.", {
+    includeCompleted: z.boolean().optional().describe("Include completed projects in results (default: false)"),
+    includeDropped: z.boolean().optional().describe("Include dropped/inactive projects in results (default: false)"),
+    maxDepth: z.number().int().positive().optional().describe("Maximum folder depth to include (unlimited if not specified)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getProjectHierarchy", args });
+    return asJsonText(result);
+});
+server.tool("getProjectTree", "Get the complete project organization as a nested tree structure. Returns hierarchical view of folders and projects for sophisticated navigation and analysis. Use this for understanding overall organization structure.", {
+    includeCompleted: z.boolean().optional().describe("Include completed projects in results (default: false)"),
+    includeDropped: z.boolean().optional().describe("Include dropped/inactive projects and folders in results (default: false)"),
+    foldersOnly: z.boolean().optional().describe("Return only folder structure without project details (default: false)")
+}, async (args) => {
+    const result = await callOmniFocus({ command: "getProjectTree", args });
     return asJsonText(result);
 });
 async function main() {
