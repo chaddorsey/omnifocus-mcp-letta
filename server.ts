@@ -283,7 +283,7 @@ server.tool(
 
 server.tool(
   "queryTasks",
-  "Query OmniFocus tasks with advanced multi-dimensional filtering by dates, duration, status, and scope",
+  "Query OmniFocus tasks with advanced multi-dimensional filtering including exclusions",
   {
     dueBefore: z.string().optional().describe("ISO date string for due date upper bound (find tasks due before this date)"),
     dueAfter: z.string().optional().describe("ISO date string for due date lower bound (find tasks due after this date)"),
@@ -297,7 +297,10 @@ server.tool(
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     projectId: z.string().optional().describe("Scope query to specific project UUID"),
     tagId: z.string().optional().describe("Scope query to specific tag UUID"),
-    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)")
+    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)"),
+    excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from results"),
+    excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
+    excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out")
   },
   async (args) => {
     const tasks = await callOmniFocus({ command: "queryTasks", args });
@@ -320,7 +323,7 @@ server.tool(
 
 server.tool(
   "searchTasks",
-  "Search tasks by name and notes with fuzzy matching support. Returns scored results with match type information.",
+  "Search tasks with full-text matching and exclusion filtering. Returns scored results with match type information.",
   {
     query: z.string().describe("Search query to match against task names and notes"),
     scope: z.enum(['all', 'project', 'tag']).optional().describe("Search scope (default: all)"),
@@ -330,7 +333,10 @@ server.tool(
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
     includeDropped: z.boolean().optional().describe("Include dropped/inactive tasks (default: false)"),
-    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)")
+    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)"),
+    excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from search results"),
+    excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
+    excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out")
   },
   async (args) => {
     const results = await callOmniFocus({ command: "searchTasks", args });

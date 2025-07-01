@@ -170,7 +170,7 @@ server.tool("completeTask", "Mark an OmniFocus task as completed", { taskId: z.s
     const result = await callOmniFocus({ command: "completeTask", args: { taskId } });
     return asJsonText(result);
 });
-server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional filtering by dates, duration, status, and scope", {
+server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional filtering including exclusions", {
     dueBefore: z.string().optional().describe("ISO date string for due date upper bound (find tasks due before this date)"),
     dueAfter: z.string().optional().describe("ISO date string for due date lower bound (find tasks due after this date)"),
     deferBefore: z.string().optional().describe("ISO date string for defer date upper bound (find tasks deferred before this date)"),
@@ -183,7 +183,10 @@ server.tool("queryTasks", "Query OmniFocus tasks with advanced multi-dimensional
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     projectId: z.string().optional().describe("Scope query to specific project UUID"),
     tagId: z.string().optional().describe("Scope query to specific tag UUID"),
-    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)")
+    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)"),
+    excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from results"),
+    excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
+    excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out")
 }, async (args) => {
     const tasks = await callOmniFocus({ command: "queryTasks", args });
     return asJsonText(tasks);
@@ -195,7 +198,7 @@ server.tool("deleteTask", "Permanently delete an OmniFocus task", {
     const result = await callOmniFocus({ command: "deleteTask", args: { taskId, force } });
     return asJsonText(result);
 });
-server.tool("searchTasks", "Search tasks by name and notes with fuzzy matching support. Returns scored results with match type information.", {
+server.tool("searchTasks", "Search tasks with full-text matching and exclusion filtering. Returns scored results with match type information.", {
     query: z.string().describe("Search query to match against task names and notes"),
     scope: z.enum(['all', 'project', 'tag']).optional().describe("Search scope (default: all)"),
     projectId: z.string().optional().describe("Project UUID when scope is 'project'"),
@@ -204,7 +207,10 @@ server.tool("searchTasks", "Search tasks by name and notes with fuzzy matching s
     active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
     includeCompleted: z.boolean().optional().describe("Include completed tasks (default: false)"),
     includeDropped: z.boolean().optional().describe("Include dropped/inactive tasks (default: false)"),
-    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)")
+    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)"),
+    excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from search results"),
+    excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
+    excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out")
 }, async (args) => {
     const results = await callOmniFocus({ command: "searchTasks", args });
     return asJsonText(results);

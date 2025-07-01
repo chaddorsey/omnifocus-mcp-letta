@@ -217,6 +217,38 @@
     return m ? m[1] : s;
   }
 
+  // Helper function to check if a project is in an excluded folder hierarchy
+  function isInExcludedFolder(project, excludeFolderIds) {
+    if (!project || !project.folder || excludeFolderIds.length === 0) {
+      return false;
+    }
+    
+    let folder = project.folder;
+    while (folder) {
+      if (excludeFolderIds.includes(bareId(folder.id))) {
+        return true;
+      }
+      folder = folder.parent;
+    }
+    return false;
+  }
+
+  // Optimized version using Set for O(1) lookup
+  function isInExcludedFolderOptimized(project, excludeFolderSet) {
+    if (!project || !project.folder || excludeFolderSet.size === 0) {
+      return false;
+    }
+    
+    let folder = project.folder;
+    while (folder) {
+      if (excludeFolderSet.has(bareId(folder.id))) {
+        return true;
+      }
+      folder = folder.parent;
+    }
+    return false;
+  }
+
   function serializeTask(t) {
     return {
       id:        bareId(t.id),
@@ -226,9 +258,9 @@
       deferDate: t.deferDate ? t.deferDate.toISOString() : null,
       dueDate:   t.dueDate   ? t.dueDate.toISOString()   : null,
       duration:  t.estimatedMinutes,
-      projectId: t.project ? bareId(t.project.id) : null,
-      folderId:  (t.project && t.project.folder)
-                ? bareId(t.project.folder.id)
+      projectId: t.containingProject ? bareId(t.containingProject.id) : null,
+      folderId:  (t.containingProject && t.containingProject.folder)
+                ? bareId(t.containingProject.folder.id)
                 : null,
       contexts:  t.tags.map(x => bareId(x.id)),
       completed: t.completed,
@@ -315,7 +347,7 @@
       if (params.active !== undefined && t.effectiveActive !== params.active) continue;
       
       // Apply project scoping if specified
-      if (targetProjectId && (!t.project || bareId(t.project.id) !== targetProjectId)) continue;
+      if (targetProjectId && (!t.containingProject || bareId(t.containingProject.id) !== targetProjectId)) continue;
       
       // Task passed all filters
       results.push(serializeTask(t));
@@ -343,6 +375,16 @@
     const dueAfter = params.dueAfter ? new Date(params.dueAfter) : null;
     const deferBefore = params.deferBefore ? new Date(params.deferBefore) : null;
     const deferAfter = params.deferAfter ? new Date(params.deferAfter) : null;
+    
+    // Extract exclusion parameters with defaults and optimize for performance
+    const excludeProjectIds = params.excludeProjectIds || [];
+    const excludeTagIds = params.excludeTagIds || [];
+    const excludeFolderIds = params.excludeFolderIds || [];
+    
+    // Convert to Sets for O(1) lookup performance
+    const excludeProjectSet = new Set(excludeProjectIds);
+    const excludeTagSet = new Set(excludeTagIds);
+    const excludeFolderSet = new Set(excludeFolderIds);
 
     // Start with most efficient dataset
     let sourceTasks;
@@ -390,6 +432,19 @@
         const isBlocked = t.taskStatus === Task.Status.Blocked;
         if (params.blocked !== isBlocked) continue;
       }
+      
+      // Exclusion filters - apply after all other filters for efficiency
+      // Project exclusion check - use Set for O(1) lookup
+      if (excludeProjectSet.size > 0 && t.containingProject && 
+          excludeProjectSet.has(bareId(t.containingProject.id))) continue;
+      
+      // Tag exclusion check - exclude if task has any of the excluded tags
+      if (excludeTagSet.size > 0 && t.tags.some(tag => 
+          excludeTagSet.has(bareId(tag.id)))) continue;
+      
+      // Folder exclusion check - exclude if project is in excluded folder hierarchy
+      if (excludeFolderSet.size > 0 && t.containingProject &&
+          isInExcludedFolderOptimized(t.containingProject, excludeFolderSet)) continue;
       
       // Task passed all filters - serialize and add to results
       results.push(serializeTask(t));
@@ -1181,6 +1236,16 @@
     const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
     const maxResults = params.maxResults || 100;
     
+    // Extract exclusion parameters with defaults and optimize for performance
+    const excludeProjectIds = params.excludeProjectIds || [];
+    const excludeTagIds = params.excludeTagIds || [];
+    const excludeFolderIds = params.excludeFolderIds || [];
+    
+    // Convert to Sets for O(1) lookup performance
+    const excludeProjectSet = new Set(excludeProjectIds);
+    const excludeTagSet = new Set(excludeTagIds);
+    const excludeFolderSet = new Set(excludeFolderIds);
+    
     if (!query || query.trim().length === 0) {
       throw new Error("Search query is required and cannot be empty");
     }
@@ -1192,7 +1257,10 @@
       active: params.active,
       includeCompleted,
       includeDropped,
-      maxResults
+      maxResults,
+      excludeProjectIds: Array.from(excludeProjectSet).sort(),
+      excludeTagIds: Array.from(excludeTagSet).sort(),
+      excludeFolderIds: Array.from(excludeFolderSet).sort()
     }, 'query');
     
     const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.queryDataTTL);
@@ -1206,11 +1274,9 @@
     const normalizedQuery = query.toLowerCase().trim();
     const queryWords = normalizedQuery.split(/\s+/);
     
-    // Get tasks to search
+    // Get tasks to search - check specific parameters first, then scope
     let searchTasks = [];
-    if (scope === 'all') {
-      searchTasks = Array.from(flattenedTasks);
-    } else if (params.projectId) {
+    if (params.projectId) {
       const project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
       if (!project) {
         throw new Error(`Project not found with ID: ${params.projectId}`);
@@ -1224,6 +1290,8 @@
       searchTasks = Array.from(flattenedTasks).filter(task => 
         task.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
       );
+    } else if (scope === 'all') {
+      searchTasks = Array.from(flattenedTasks);
     } else {
       searchTasks = Array.from(flattenedTasks);
     }
@@ -1243,6 +1311,31 @@
         if (params.active !== undefined && task.effectiveActive !== params.active) {
           return false;
         }
+        return true;
+      });
+    }
+    
+    // Apply exclusion filters after status filtering but before search matching
+    if (excludeProjectSet.size > 0 || excludeTagSet.size > 0 || excludeFolderSet.size > 0) {
+      searchTasks = searchTasks.filter(task => {
+        // Project exclusion check - use Set for O(1) lookup
+        if (excludeProjectSet.size > 0 && task.containingProject && 
+            excludeProjectSet.has(bareId(task.containingProject.id))) {
+          return false;
+        }
+        
+        // Tag exclusion check - exclude if task has any of the excluded tags
+        if (excludeTagSet.size > 0 && task.tags.some(tag => 
+            excludeTagSet.has(bareId(tag.id)))) {
+          return false;
+        }
+        
+        // Folder exclusion check - exclude if project is in excluded folder hierarchy
+        if (excludeFolderSet.size > 0 && task.containingProject &&
+            isInExcludedFolderOptimized(task.containingProject, excludeFolderSet)) {
+          return false;
+        }
+        
         return true;
       });
     }

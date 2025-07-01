@@ -4,7 +4,7 @@
 
 Complete the foundational task management capabilities by implementing the missing `deleteTask` operation and adding enhanced query capabilities that enable sophisticated task filtering and search through AI conversations.
 
-**Current Status**: ✅ **COMPLETE** - All core CRUD operations and enhanced query capabilities are now fully functional through Claude Desktop. Task management is 100% complete with delete, advanced filtering, and full-text search all working.
+**Current Status**: 🔄 **EXTENDED** - Core CRUD operations and basic enhanced queries are complete. Now extending with comprehensive query capabilities including exclusion filters, hierarchical operations, boolean tag logic, and universal query builder for maximum conversational AI efficiency.
 
 ## Problem Statement
 
@@ -195,5 +195,200 @@ These limitations prevent users from having complete task management control and
 - End-to-end testing validated through real Claude Desktop usage
 
 The OmniFocus MCP Bridge now provides complete conversational task management capabilities, enabling users to perform all task management operations through natural language conversations with AI.
+
+## Enhanced Query Capabilities Extension
+
+**Extension Goal**: Transform the solid foundation into a comprehensive query system that eliminates multi-step operations and client-side filtering, enabling complex queries to be accomplished in single API calls.
+
+### Real-World Problem
+Current query limitations require inefficient multi-step operations:
+```
+// Current: "Show me active tasks with 'DSE' but not in Priorities project"
+1. searchTasks({ query: "DSE", active: true })
+2. Client-side filtering to exclude project
+```
+
+### Enhanced Capabilities
+
+#### 1. Exclusion Filters
+**Objective**: Enable negative filtering to exclude specific entities from results
+
+**New Parameters (queryTasks & searchTasks)**:
+- `excludeProjectIds: string[]` - Exclude tasks from specific projects
+- `excludeTagIds: string[]` - Exclude tasks with specific tags  
+- `excludeFolderIds: string[]` - Exclude tasks from project folders
+
+**Enhanced Query Example**:
+```javascript
+searchTasks({ 
+  query: "DSE", 
+  active: true,
+  excludeProjectIds: ["priorities-project-id"]
+});
+```
+
+#### 2. Enhanced Search + Query Integration
+**Objective**: Merge the best capabilities of both methods - add all queryTasks filters to searchTasks
+
+**Additional Parameters for searchTasks**:
+- Date filters: `dueBefore`, `dueAfter`, `deferBefore`, `deferAfter`
+- Duration filters: `minDuration`, `maxDuration`
+- Status filters: `flagged`, `blocked`
+
+**Use Case**: "Find tasks containing 'budget' that are flagged and due this week"
+```javascript
+searchTasks({
+  query: "budget",
+  flagged: true,
+  dueAfter: "2024-01-01",
+  dueBefore: "2024-01-07"
+});
+```
+
+#### 3. Hierarchical Project Operations
+**Objective**: Handle project tree operations elegantly
+
+**New Parameters**:
+- `excludeProjectHierarchy: string` - Exclude project and all its subprojects
+- `includeProjectHierarchy: string` - Include project and all its subprojects
+- `excludeProjectPath: string` - Exclude by project path (e.g., "Work/Archive/*")
+
+**Use Case**: "Find tasks not in any archived projects"
+```javascript
+queryTasks({
+  active: true,
+  excludeProjectPath: "*/Archive/*"
+});
+```
+
+#### 4. Boolean Tag Logic
+**Objective**: Support complex tag combinations for sophisticated filtering
+
+**Enhanced Parameters**:
+- `requireAllTags: string[]` - Must have ALL these tags (AND logic)
+- `requireAnyTags: string[]` - Must have AT LEAST ONE of these tags (OR logic)
+- `excludeAllTags: string[]` - Must NOT have any of these tags (NOT logic)
+
+**Use Case**: "Find work tasks that are either urgent or high-priority, but not in meetings"
+```javascript
+queryTasks({
+  requireAnyTags: ["work"],
+  requireAnyTags: ["urgent", "high-priority"],
+  excludeAllTags: ["meetings"]
+});
+```
+
+#### 5. Universal Query Builder
+**Objective**: Create a unified method combining search and filtering
+
+**New Method**: `universalQuery`
+```javascript
+universalQuery({
+  search: "DSE",                    // Text search
+  active: true,                     // Status filter
+  excludeProjects: ["priorities"],  // Project exclusion
+  requireAnyTags: ["work"],         // Tag requirements
+  dueBefore: "2024-01-31",         // Date filtering
+  flagged: true,                   // Additional filters
+  maxResults: 50                   // Result limiting
+});
+```
+
+#### 6. Advanced Status Combinations
+**Objective**: Enable complex status-based filtering
+
+**New Parameters**:
+- `hasEstimate: boolean` - Filter tasks with/without time estimates
+- `hasNotes: boolean` - Filter tasks with/without notes
+- `hasAttachments: boolean` - Filter tasks with/without attachments
+- `isOverdue: boolean` - Filter overdue tasks specifically
+- `isDueToday: boolean` - Filter tasks due today
+- `isDueSoon: boolean` - Filter tasks due within configurable timeframe
+
+#### 7. Performance and Workflow Enhancements
+**Objective**: Optimize for common conversational AI workflows
+
+**Features**:
+- **Smart Defaults**: Common parameter combinations pre-optimized
+- **Query Hints**: Suggest alternative queries when no results found
+- **Result Summarization**: Automatic categorization of large result sets
+- **Query History**: Cache frequent query patterns for instant response
+
+### Universal Workflow Patterns Enabled
+
+#### Time-Based Exclusions
+- "Due this week but not today" → `{ dueAfter: "today", dueBefore: "end-of-week" }`
+- "Deferred but not to next month" → `{ deferDate: exists, deferBefore: "end-of-month" }`
+
+#### Status Combinations
+- "Flagged but not completed" → `{ flagged: true, completed: false }`
+- "Has due date but not flagged" → `{ hasEstimate: true, flagged: false }`
+
+#### Context-Aware Filtering
+- "In work projects but not in archive folder" → `{ requireAnyTags: ["work"], excludeFolderIds: ["archive"] }`
+- "Has energy tag but not blocked" → `{ requireAnyTags: ["energy"], blocked: false }`
+
+#### Duration-Based Workflows
+- "Quick tasks (under 15 min) but not in someday project" → `{ maxDuration: 15, excludeProjects: ["someday"] }`
+- "Long tasks (over 1 hour) that are flagged" → `{ minDuration: 60, flagged: true }`
+
+### Enhanced Acceptance Criteria
+
+#### Exclusion Filtering
+1. **Project Exclusion**: Can exclude single or multiple projects from any query
+2. **Tag Exclusion**: Can exclude tasks with specific tags from results
+3. **Folder Exclusion**: Can exclude entire folder hierarchies from queries
+4. **Performance**: Exclusion filtering adds < 100ms to query time
+
+#### Boolean Tag Logic
+1. **AND Logic**: `requireAllTags` filters tasks having all specified tags
+2. **OR Logic**: `requireAnyTags` filters tasks having any specified tags
+3. **NOT Logic**: `excludeAllTags` removes tasks with any specified tags
+4. **Combination**: All three logical operations can be used together
+
+#### Hierarchical Operations
+1. **Project Trees**: Can include/exclude entire project hierarchies
+2. **Path Matching**: Can use wildcard patterns for project paths
+3. **Nested Logic**: Hierarchical operations work with other filters
+4. **Performance**: Tree operations complete within 1 second
+
+#### Universal Query Builder
+1. **Single Method**: `universalQuery` can replace multiple method calls
+2. **Full Feature Set**: Supports all filtering and search capabilities
+3. **Optimized**: Single method is faster than equivalent multi-method queries
+4. **Backward Compatibility**: Existing methods continue to work unchanged
+
+#### Advanced Status Filtering
+1. **Metadata Filtering**: Can filter by presence/absence of estimates, notes, attachments
+2. **Time Intelligence**: Smart date filtering with relative dates (today, this week, etc.)
+3. **Status Combinations**: Complex status logic works reliably
+4. **Error Handling**: Invalid status combinations provide helpful error messages
+
+## Implementation Roadmap
+
+### Phase 1: Exclusion Filters (High Impact)
+- **Tasks**: 1-14, 1-15
+- **Timeline**: 2-3 days
+- **Value**: Eliminates most multi-step query operations
+
+### Phase 2: Boolean Tag Logic (Medium Impact)
+- **Tasks**: 1-16
+- **Timeline**: 2-3 days  
+- **Value**: Enables sophisticated tag-based filtering
+
+### Phase 3: Enhanced Search Integration (Medium Impact)
+- **Tasks**: 1-17
+- **Timeline**: 1-2 days
+- **Value**: Unifies search and filtering capabilities
+
+### Phase 4: Universal Query Builder (High Impact)
+- **Tasks**: 1-18
+- **Timeline**: 3-4 days
+- **Value**: Single method for all query operations
+
+### Phase 5: Advanced Status & Performance (Low-Medium Impact)
+- **Tasks**: 1-19, 1-20
+- **Timeline**: 2-3 days
+- **Value**: Completes the comprehensive query system
 
 [View in Backlog](../backlog.md#user-content-1) 

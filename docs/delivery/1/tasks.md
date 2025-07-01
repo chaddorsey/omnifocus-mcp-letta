@@ -20,4 +20,39 @@ This document lists all tasks associated with PBI 1.
 | 1-10    | [Add query performance optimization](./1-10.md) | Done | Implement performance optimization for query operations |
 | 1-11    | [Implement comprehensive error handling](./1-11.md) | Done | Add robust error handling throughout query operations |
 | 1-12    | [E2E foundation operations testing](./1-12.md) | Done | Comprehensive testing of all new operations through Claude |
-| 1-13    | [Implement and register searchTasks](./1-13.md) | Done | Full-text search with fuzzy matching for task discovery | 
+| 1-13    | [Implement and register searchTasks](./1-13.md) | Done | Full-text search with fuzzy matching for task discovery |
+| 1-14    | [Add exclusion filters to queryTasks and searchTasks](./1-14.md) | Done | Implement excludeProjectIds, excludeTagIds, excludeFolderIds parameters |
+| 1-15    | [Register enhanced exclusion filters in MCP server](./1-15.md) | Done | Update server schemas with exclusion filter parameters and validation |
+| 1-16    | [Implement boolean tag logic for advanced filtering](./1-16.md) | Proposed | Add requireAllTags, requireAnyTags, excludeAllTags for complex tag operations |
+| 1-17    | [Enhance searchTasks with queryTasks filter integration](./1-17.md) | Proposed | Add date, duration, and status filters to searchTasks for unified querying |
+| 1-18    | [Implement universalQuery unified method](./1-18.md) | Proposed | Create single method combining search and filtering with optimized performance |
+| 1-19    | [Fix task projectID null issue using containingProject](./1-19.md) | Done | Replace t.project with t.containingProject in task serialization to fix null projectID issues |
+| 1-20    | [Add advanced status and metadata filtering](./1-20.md) | Proposed | Implement hasEstimate, hasNotes, isOverdue, isDueToday filtering capabilities |
+| 1-21    | [Fix searchTasks projectId filter bug](./1-21.md) | Done | Fix conditional logic in searchTasks to properly filter by projectId parameter |
+
+## Enhancement Phases
+
+### Phase 1: Exclusion Filters (Tasks 1-14, 1-15)
+**Objective**: Enable negative filtering to eliminate multi-step query operations
+**Impact**: High - Converts 2-step queries into single API calls
+**Example**: Find "DSE" tasks not in "Priorities" project becomes a single `searchTasks` call
+
+### Phase 2: Boolean Tag Logic (Task 1-16)  
+**Objective**: Support complex tag combinations with AND/OR/NOT logic
+**Impact**: Medium - Enables sophisticated tag-based workflow filtering
+**Example**: Find work tasks that are urgent OR high-priority, but NOT meetings
+
+### Phase 3: Enhanced Search Integration (Task 1-17)
+**Objective**: Merge search and filtering capabilities into unified tools  
+**Impact**: Medium - Eliminates need to choose between search vs. filtering
+**Example**: Search "budget" + flagged + due this week in single call
+
+### Phase 4: Universal Query Builder (Task 1-18)
+**Objective**: Single method for all query operations with optimization
+**Impact**: High - Replaces multiple methods, optimized for conversational AI
+**Example**: One method handles search + filters + exclusions + logic
+
+### Phase 5: Advanced Status & Performance (Tasks 1-19, 1-20)  
+**Objective**: Complete comprehensive query system with intelligence
+**Impact**: Medium - Adds metadata filtering and conversational optimizations
+**Example**: Find tasks with estimates that are overdue, with smart suggestions 
