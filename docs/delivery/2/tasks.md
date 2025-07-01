@@ -13,7 +13,7 @@ This document lists all tasks associated with PBI 2.
 | 2-3     | [Implement bulkProcessInbox method](./2-3.md) | Proposed | Implement batch inbox processing with filtering |
 | 2-4     | [Register inbox management MCP tools](./2-4.md) | Proposed | Register listInbox, processInboxItem, bulkProcessInbox as MCP tools |
 | 2-5     | [Implement essential perspective operations](./2-5.md) | Done | Complete perspective workflow: listPerspectives + switchToPerspective + listTasksByPerspective |
-| 2-6     | [Implement enhanced project navigation](./2-6.md) | Proposed | Implement getProjectHierarchy, listFolders, getProjectsByFolder for project/folder work |
+| 2-6     | [Enhanced Project Navigation](./2-6.md) | Done | Implement project hierarchy and folder navigation capabilities |
 | 2-7     | [Register project navigation MCP tools](./2-7.md) | Proposed | Register enhanced project navigation tools |
 | 2-8     | [Optimize organizational data performance](./2-8.md) | Proposed | Implement caching and performance optimizations for inbox/project data |
 | 2-9     | [E2E organizational operations testing](./2-9.md) | Proposed | Comprehensive testing of all organizational operations through Claude | 

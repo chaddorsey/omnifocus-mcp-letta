@@ -253,11 +253,10 @@
       return tag;
     });
 
-    const t = new Task();
-    t.name = params.name;
-    if (proj)       t.project    = proj;
+    const t = proj ? new Task(params.name, proj) : new Task(params.name);
     if (params.note !== undefined)    t.note     = params.note;
     if (params.flagged !== undefined) t.flagged  = params.flagged;
+    if (params.estimatedMinutes !== undefined) t.estimatedMinutes = params.estimatedMinutes;
     if (params.deferDate)             t.deferDate = new Date(params.deferDate);
     if (params.dueDate)               t.dueDate   = new Date(params.dueDate);
     tags.forEach(tag => t.addTag(tag));
@@ -641,6 +640,325 @@
       taskCount: serializedTasks.length,
       tasks: serializedTasks
     };
+  };
+
+  // Folder Navigation Infrastructure
+  function serializeFolder(folder) {
+    // Build full path from root
+    const path = [];
+    let current = folder;
+    while (current && current.parent) {
+      path.unshift(current.parent.name);
+      current = current.parent;
+    }
+    
+    return {
+      id: bareId(folder.id),
+      name: folder.name,
+      parentFolderId: folder.parent ? bareId(folder.parent.id) : null,
+      projectCount: folder.projects.length,
+      subfolderCount: folder.folders.length,
+      path: path,
+      active: folder.active
+    };
+  }
+
+  lib.listFolders = params => {
+    const startTime = Date.now();
+    
+    // Check cache first for performance
+    const cacheKey = getCacheKey('listFolders', params);
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`listFolders: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const parentFolderId = params.parentFolderId;
+    const includeEmpty = params.includeEmpty !== undefined ? params.includeEmpty : true;
+    const maxDepth = params.maxDepth;
+    
+    // Access all folders from the database
+    const allFolders = [];
+    flattenedSections.forEach(section => {
+      if (section.constructor.name === 'Folder') {
+        allFolders.push(section);
+      }
+    });
+    
+    let sourceFolders;
+    
+    if (parentFolderId) {
+      // Find the parent folder
+      const parentFolder = allFolders.find(f => bareId(f.id) === parentFolderId);
+      if (!parentFolder) {
+        throw new Error("Unknown parent folder ID: " + parentFolderId);
+      }
+      sourceFolders = Array.from(parentFolder.folders);
+          } else {
+        // Get top-level folders
+        sourceFolders = Array.from(allFolders.filter(f => !f.parent));
+      }
+    
+    // Apply filters and collect results
+    const results = [];
+    
+    function processFolder(folder, currentDepth) {
+      // Apply empty folder filter
+      if (!includeEmpty && folder.projects.length === 0 && folder.folders.length === 0) {
+        return;
+      }
+      
+      results.push(serializeFolder(folder));
+      
+      // Recursively process subfolders if within depth limit
+      if (maxDepth === undefined || currentDepth < maxDepth) {
+        for (const subFolder of folder.folders) {
+          processFolder(subFolder, currentDepth + 1);
+        }
+      }
+    }
+    
+    // Process each source folder
+    for (const folder of sourceFolders) {
+      processFolder(folder, 0);
+    }
+    
+    // Cache the result
+    setCached(cacheKey, results);
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] listFolders completed in ${processingTime}ms (${results.length} folders)`);
+    
+    return results;
+  };
+
+  lib.getFolderHierarchy = params => {
+    const startTime = Date.now();
+    
+    // Check cache first for performance
+    const cacheKey = getCacheKey('getFolderHierarchy', params);
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`getFolderHierarchy: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const folderId = params.folderId;
+    const includeProjects = params.includeProjects !== undefined ? params.includeProjects : false;
+    const maxDepth = params.maxDepth;
+    
+    let rootFolder;
+    
+    // Access all folders from the database
+    const allFolders = [];
+    flattenedSections.forEach(section => {
+      if (section.constructor.name === 'Folder') {
+        allFolders.push(section);
+      }
+    });
+    
+    if (folderId) {
+      // Find the specified folder
+      rootFolder = allFolders.find(f => bareId(f.id) === folderId);
+      if (!rootFolder) {
+        throw new Error("Unknown folder ID: " + folderId);
+      }
+    } else {
+      // Create a virtual root for top-level items
+      rootFolder = {
+        id: "root",
+        name: "Library Root",
+        parent: null,
+        folders: Array.from(allFolders.filter(f => !f.parent)),
+        projects: Array.from(flattenedProjects.filter(p => !p.parentFolder)),
+        active: true
+      };
+    }
+    
+    function buildHierarchy(folder, currentDepth) {
+      const folderInfo = folder.id === "root" ? {
+        id: "root",
+        name: "Library Root",
+        parentFolderId: null,
+        projectCount: folder.projects.length,
+        subfolderCount: folder.folders.length,
+        path: [],
+        active: true
+      } : serializeFolder(folder);
+      
+      const hierarchy = {
+        folder: folderInfo,
+        subfolders: [],
+        projects: includeProjects ? folder.projects.map(p => ({ 
+          id: bareId(p.id), 
+          name: p.name,
+          status: p.status.name,
+          taskCount: p.flattenedTasks.length,
+          completed: p.completed
+        })) : undefined
+      };
+      
+      // Recursively build subfolder hierarchies if within depth limit
+      if (maxDepth === undefined || currentDepth < maxDepth) {
+        for (const subFolder of folder.folders) {
+          hierarchy.subfolders.push(buildHierarchy(subFolder, currentDepth + 1));
+        }
+      }
+      
+      return hierarchy;
+    }
+    
+    const result = buildHierarchy(rootFolder, 0);
+    
+    // Cache the result
+    setCached(cacheKey, result);
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] getFolderHierarchy completed in ${processingTime}ms`);
+    
+    return result;
+  };
+
+  lib.getProjectsByFolder = params => {
+    const startTime = Date.now();
+    
+    // Check cache first for performance
+    const cacheKey = getCacheKey('getProjectsByFolder', params);
+    const cached = getCached(cacheKey);
+    if (cached) {
+      console.log(`getProjectsByFolder: ${Date.now() - startTime}ms (CACHE HIT)`);
+      return cached;
+    }
+    
+    const folderId = params.folderId;
+    const includeSubfolders = params.includeSubfolders !== undefined ? params.includeSubfolders : false;
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    const sortBy = params.sortBy || 'name';
+    
+    if (!folderId) {
+      throw new Error("Folder ID is required");
+    }
+    
+    // Access all folders from the database
+    const allFolders = [];
+    flattenedSections.forEach(section => {
+      if (section.constructor.name === 'Folder') {
+        allFolders.push(section);
+      }
+    });
+    
+    // Find the folder
+    const folder = allFolders.find(f => bareId(f.id) === folderId);
+    if (!folder) {
+      throw new Error("Unknown folder ID: " + folderId);
+    }
+    
+    let projects = [];
+    
+    if (includeSubfolders) {
+      // Get all projects from this folder and all subfolders
+      projects = Array.from(folder.flattenedProjects);
+    } else {
+      // Get only direct child projects
+      projects = Array.from(folder.projects);
+    }
+    
+    // Apply completion filter
+    if (!includeCompleted) {
+      projects = projects.filter(p => !p.completed);
+    }
+    
+    // Apply sorting
+    switch (sortBy) {
+      case 'name':
+        projects.sort((a, b) => a.name.localeCompare(b.name));
+        break;
+      case 'created':
+        projects.sort((a, b) => (a.added || new Date(0)) - (b.added || new Date(0)));
+        break;
+      case 'modified':
+        projects.sort((a, b) => (a.modified || new Date(0)) - (b.modified || new Date(0)));
+        break;
+    }
+    
+    // Serialize projects with additional folder context
+    const results = projects.map(p => ({
+      id: bareId(p.id),
+      name: p.name,
+      status: p.status.name,
+      parentFolderId: p.parentFolder ? bareId(p.parentFolder.id) : null,
+      parentFolderName: p.parentFolder ? p.parentFolder.name : null,
+      taskCount: p.flattenedTasks.length,
+      completedTaskCount: p.flattenedTasks.filter(t => t.completed).length,
+      completed: p.completed,
+      flagged: p.flagged,
+      nextReviewDate: p.nextReviewDate ? p.nextReviewDate.toISOString() : null,
+      lastReviewDate: p.lastReviewDate ? p.lastReviewDate.toISOString() : null
+    }));
+    
+    // Cache the result
+    setCached(cacheKey, results);
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] getProjectsByFolder completed in ${processingTime}ms (${results.length} projects)`);
+    
+    return results;
+  };
+
+  lib.getProjectPath = params => {
+    const startTime = Date.now();
+    
+    const projectId = params.projectId;
+    if (!projectId) {
+      throw new Error("Project ID is required");
+    }
+    
+    // Find the project
+    const project = flattenedProjects.find(p => bareId(p.id) === projectId);
+    if (!project) {
+      throw new Error("Unknown project ID: " + projectId);
+    }
+    
+    // Build folder path
+    const folderPath = [];
+    let currentFolder = project.parentFolder;
+    while (currentFolder) {
+      folderPath.unshift(serializeFolder(currentFolder));
+      currentFolder = currentFolder.parent;
+    }
+    
+    // Get sibling projects (other projects in the same folder)
+    const siblings = [];
+    if (project.parentFolder) {
+      siblings = Array.from(project.parentFolder.projects)
+        .filter(p => bareId(p.id) !== projectId)
+        .map(p => ({
+          id: bareId(p.id),
+          name: p.name,
+          status: p.status.name,
+          completed: p.completed
+        }));
+    }
+    
+    const result = {
+      project: {
+        id: bareId(project.id),
+        name: project.name,
+        status: project.status.name,
+        completed: project.completed,
+        folderPath: folderPath.map(f => f.name).join(' > '),
+        taskCount: project.flattenedTasks.length
+      },
+      folderPath: folderPath,
+      parentFolder: project.parentFolder ? serializeFolder(project.parentFolder) : null,
+      siblings: siblings
+    };
+    
+    const processingTime = Date.now() - startTime;
+    console.log(`[TIMING] getProjectPath completed in ${processingTime}ms`);
+    
+    return result;
   };
 
   lib.request = raw => {

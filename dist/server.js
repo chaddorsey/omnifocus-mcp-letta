@@ -93,6 +93,49 @@ server.tool("listTasksByPerspective", "Get all tasks currently visible in a spec
     const result = await callOmniFocus({ command: "listTasksByPerspective", args });
     return asJsonText(result);
 });
+server.tool("listFolders", "Return folders with optional filtering and hierarchy navigation", {
+    parentFolderId: z.string().optional().describe("Parent folder UUID to list children from (root level if not provided)"),
+    includeEmpty: z.boolean().optional().describe("Include folders with no projects or subfolders (default: true)"),
+    maxDepth: z.number().int().positive().optional().describe("Maximum hierarchy depth to traverse")
+}, async (args) => {
+    const folders = await callOmniFocus({
+        command: "listFolders",
+        args
+    });
+    return asJsonText(folders);
+});
+server.tool("getFolderHierarchy", "Return complete folder hierarchy with optional project inclusion", {
+    folderId: z.string().optional().describe("Folder UUID to start from (library root if not provided)"),
+    includeProjects: z.boolean().optional().describe("Include projects in each folder (default: false)"),
+    maxDepth: z.number().int().positive().optional().describe("Maximum hierarchy depth to traverse")
+}, async (args) => {
+    const hierarchy = await callOmniFocus({
+        command: "getFolderHierarchy",
+        args
+    });
+    return asJsonText(hierarchy);
+});
+server.tool("getProjectsByFolder", "Return all projects within a specific folder with filtering and sorting options", {
+    folderId: z.string().describe("Folder UUID to get projects from"),
+    includeSubfolders: z.boolean().optional().describe("Include projects from subfolders (default: false)"),
+    includeCompleted: z.boolean().optional().describe("Include completed projects (default: false)"),
+    sortBy: z.enum(['name', 'created', 'modified']).optional().describe("Sort projects by specified criteria (default: name)")
+}, async (args) => {
+    const projects = await callOmniFocus({
+        command: "getProjectsByFolder",
+        args
+    });
+    return asJsonText(projects);
+});
+server.tool("getProjectPath", "Return the complete folder path and context information for a specific project", {
+    projectId: z.string().describe("Project UUID to get path information for")
+}, async (args) => {
+    const pathInfo = await callOmniFocus({
+        command: "getProjectPath",
+        args
+    });
+    return asJsonText(pathInfo);
+});
 server.tool("createTask", "Create a new OmniFocus task", {
     name: z.string().describe("Task title"),
     note: z.string().optional().describe("Optional note"),
@@ -100,7 +143,8 @@ server.tool("createTask", "Create a new OmniFocus task", {
     tagIds: z.array(z.string()).optional().describe("Optional tag UUIDs"),
     deferDate: z.string().optional().describe("Optional ISO defer date"),
     dueDate: z.string().optional().describe("Optional ISO due date"),
-    flagged: z.boolean().optional().describe("Optional flagged state")
+    flagged: z.boolean().optional().describe("Optional flagged state"),
+    estimatedMinutes: z.number().positive().max(1440).optional().describe("Estimated duration in minutes (1-1440)")
 }, async (args) => {
     const task = await callOmniFocus({ command: "createTask", args });
     return asJsonText(task);

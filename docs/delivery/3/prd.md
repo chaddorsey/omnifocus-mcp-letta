@@ -30,11 +30,14 @@ As an organization user, I want to access OmniFocus perspectives, inbox, and pro
 ## Technical Approach
 
 ### Architecture
-Extend the bridge with organizational intelligence:
-1. **Perspective Management** - Access to all user perspectives and custom views
-2. **Inbox Processing** - Intelligent inbox item handling and batch processing
-3. **Project Hierarchy Navigation** - Complete project tree traversal with nested task support
-4. **Context-Aware Recommendations** - Organizational pattern analysis and suggestions
+Extend the bridge with advanced organizational intelligence:
+1. **Advanced Perspective Management** - Full CRUD operations for custom perspectives (moved from PBI-2)
+2. **Project Hierarchy Navigation** - Complete project tree traversal with nested task support
+3. **Folder Management** - Complete folder operations and project organization
+4. **Group Type Management** - Control parallel vs sequential task completion workflows
+5. **Context-Aware Recommendations** - Organizational pattern analysis and suggestions
+
+**Note**: Basic perspective operations (list, switch, view tasks) were completed in PBI-2. This PBI focuses on advanced perspective creation/modification and comprehensive project/folder management.
 
 ### Implementation Strategy
 1. **Expand OmniFocus Plugin**: Add perspective and hierarchy methods to `omnifocus-mcp.omnijs`
