@@ -32,7 +32,7 @@ This document contains all Product Backlog Items (PBIs) for the OmniFocus MCP Br
 | 2025-01-15 14:30:00 | 1 | Status_Change | Moved to Agreed - reflects current priority for completing core CRUD operations | AI Agent |
 | 2025-01-15 14:30:00 | 2-6 | Created | Created remaining PBIs focusing on missing capabilities rather than exposing existing ones | AI Agent |
 | 2025-01-16 20:40:00 | 2 | Status_Change | Moved to Done - completed all organizational management capabilities with optimizations | AI Agent |
-| 2025-01-10 15:15:00 | 1 | Status_Change | Moved to Done - completed all core CRUD operations and enhanced queries including searchTasks with fuzzy matching | AI Agent |
+| 2025-01-16 16:40:00 | 1 | Status_Change | Moved to Done - completed all core CRUD operations, advanced queries, search, and universalQuery with 21 total tasks | AI Agent |
 
 **Links to PBI Details:**
 - [PBI-1: Complete Core CRUD and Enhanced Queries](./1/prd.md)
