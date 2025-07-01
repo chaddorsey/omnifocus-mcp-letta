@@ -1755,6 +1755,417 @@
     return results;
   };
 
+  // Universal Query Builder - Task 1-18
+  // Unified method combining all search and filtering capabilities with intelligent optimization
+  
+  // Helper functions for universalQuery optimization
+  function hasSearchQuery(params) {
+    return params.search && params.search.trim().length > 0;
+  }
+  
+  function hasStructuredFilters(params) {
+    return !!(
+      params.dueBefore || params.dueAfter || params.deferBefore || params.deferAfter ||
+      params.minDuration !== undefined || params.maxDuration !== undefined ||
+      params.flagged !== undefined || params.completed !== undefined || 
+      params.blocked !== undefined || params.dropped !== undefined ||
+      params.hasEstimate !== undefined || params.minEstimate !== undefined || 
+      params.maxEstimate !== undefined || params.hasNotes !== undefined ||
+      params.hasDueDate !== undefined || params.hasDeferDate !== undefined ||
+      params.isOverdue !== undefined || params.isDueToday !== undefined ||
+      params.isDueSoon !== undefined || params.isAvailable !== undefined ||
+      (params.excludeProjectIds && params.excludeProjectIds.length > 0) ||
+      (params.excludeTagIds && params.excludeTagIds.length > 0) ||
+      (params.excludeFolderIds && params.excludeFolderIds.length > 0) ||
+      params.tagCombination || params.projectId || params.tagId
+    );
+  }
+  
+  function hasComplexFilters(params) {
+    return !!(
+      params.tagCombination ||
+      (params.excludeProjectIds && params.excludeProjectIds.length > 0) ||
+      (params.excludeTagIds && params.excludeTagIds.length > 0) ||
+      (params.excludeFolderIds && params.excludeFolderIds.length > 0) ||
+      (params.dueBefore && params.dueAfter) ||
+      (params.deferBefore && params.deferAfter) ||
+      (params.minDuration !== undefined && params.maxDuration !== undefined)
+    );
+  }
+  
+  function determineExecutionStrategy(params) {
+    if (hasSearchQuery(params)) {
+      if (hasStructuredFilters(params)) {
+        return 'searchWithFilters';
+      } else {
+        return 'searchOnly';
+      }
+    } else if (hasComplexFilters(params)) {
+      return 'advancedFiltering';
+    } else if (hasStructuredFilters(params)) {
+      return 'simpleFiltering';
+    } else {
+      return 'listAll';
+    }
+  }
+  
+  // Unified filtering engine that applies all filter types efficiently
+  function applyUniversalFilters(tasks, params) {
+    // Pre-parse date filters for efficiency
+    const dueBefore = params.dueBefore ? new Date(params.dueBefore) : null;
+    const dueAfter = params.dueAfter ? new Date(params.dueAfter) : null;
+    const deferBefore = params.deferBefore ? new Date(params.deferBefore) : null;
+    const deferAfter = params.deferAfter ? new Date(params.deferAfter) : null;
+    
+    // Convert exclusion arrays to Sets for O(1) lookup
+    const excludeProjectSet = new Set(params.excludeProjectIds || []);
+    const excludeTagSet = new Set(params.excludeTagIds || []);
+    const excludeFolderSet = new Set(params.excludeFolderIds || []);
+    
+    return tasks.filter(task => {
+      // Basic completion and active status filters (most common, check first)
+      if (params.includeCompleted !== true && task.completed) return false;
+      if (params.completed !== undefined && task.completed !== params.completed) return false;
+      if (params.active !== undefined && task.effectiveActive !== params.active) return false;
+      if (params.dropped !== undefined && !task.effectiveActive !== params.dropped) return false;
+      
+      // Status filters (quick boolean checks)
+      if (params.flagged !== undefined && task.flagged !== params.flagged) return false;
+      if (params.blocked !== undefined) {
+        const isBlocked = task.taskStatus === Task.Status.Blocked;
+        if (params.blocked !== isBlocked) return false;
+      }
+      
+      // Date range filters (pre-parsed for efficiency)
+      if (dueBefore && (!task.dueDate || task.dueDate >= dueBefore)) return false;
+      if (dueAfter && (!task.dueDate || task.dueDate <= dueAfter)) return false;
+      if (deferBefore && (!task.deferDate || task.deferDate >= deferBefore)) return false;
+      if (deferAfter && (!task.deferDate || task.deferDate <= deferAfter)) return false;
+      
+      // Duration filters
+      if (params.minDuration !== undefined && (!task.estimatedMinutes || task.estimatedMinutes < params.minDuration)) return false;
+      if (params.maxDuration !== undefined && (!task.estimatedMinutes || task.estimatedMinutes > params.maxDuration)) return false;
+      
+      // Advanced metadata filters
+      if (params.hasEstimate !== undefined) {
+        const hasEst = task.estimatedMinutes && task.estimatedMinutes > 0;
+        if (hasEst !== params.hasEstimate) return false;
+      }
+      if (params.minEstimate !== undefined) {
+        if (!task.estimatedMinutes || task.estimatedMinutes < params.minEstimate) return false;
+      }
+      if (params.maxEstimate !== undefined) {
+        if (task.estimatedMinutes && task.estimatedMinutes > params.maxEstimate) return false;
+      }
+      if (params.hasNotes !== undefined) {
+        const hasNotes = task.note && task.note.trim().length > 0;
+        if (hasNotes !== params.hasNotes) return false;
+      }
+      if (params.hasDueDate !== undefined) {
+        const hasDue = !!task.dueDate;
+        if (hasDue !== params.hasDueDate) return false;
+      }
+      if (params.hasDeferDate !== undefined) {
+        const hasDefer = !!task.deferDate;
+        if (hasDefer !== params.hasDeferDate) return false;
+      }
+      
+      // Advanced date-based filters using helper functions
+      if (params.isOverdue !== undefined) {
+        if (isOverdue(task.dueDate) !== params.isOverdue) return false;
+      }
+      if (params.isDueToday !== undefined) {
+        if (isToday(task.dueDate) !== params.isDueToday) return false;
+      }
+      if (params.isDueSoon !== undefined) {
+        if (!isDueSoon(task.dueDate, params.isDueSoon)) return false;
+      }
+      if (params.isAvailable !== undefined) {
+        if (isAvailableNow(task) !== params.isAvailable) return false;
+      }
+      
+      // Boolean tag combination filtering
+      if (params.tagCombination) {
+        if (!matchesTagCombination(task, params.tagCombination)) return false;
+      } else if (params.tagId) {
+        // Legacy single tag filtering
+        if (!task.tags.some(taskTag => bareId(taskTag.id) === params.tagId)) return false;
+      }
+      
+      // Exclusion filters (apply last for efficiency)
+      if (excludeProjectSet.size > 0 && task.containingProject && 
+          excludeProjectSet.has(bareId(task.containingProject.id))) return false;
+      
+      if (excludeTagSet.size > 0 && task.tags.some(tag => 
+          excludeTagSet.has(bareId(tag.id)))) return false;
+      
+      if (excludeFolderSet.size > 0 && task.containingProject &&
+          isInExcludedFolderOptimized(task.containingProject, excludeFolderSet)) return false;
+      
+      return true;
+    });
+  }
+  
+  // Smart search scoring that integrates with filtering
+  function applySearchScoring(tasks, searchQuery, fuzzy = true) {
+    const normalizedQuery = searchQuery.toLowerCase().trim();
+    const queryWords = normalizedQuery.split(/\s+/);
+    const results = [];
+    
+    // Reuse existing fuzzy/exact match logic from searchTasks
+    const fuzzyMatch = (text, queryWords) => {
+      const normalizedText = text.toLowerCase();
+      return queryWords.every(word => {
+        if (normalizedText.includes(word)) return true;
+        if (word.length <= 3) return false;
+        
+        for (let i = 0; i < normalizedText.length - word.length + 1; i++) {
+          const textSlice = normalizedText.slice(i, i + word.length);
+          let differences = 0;
+          
+          for (let j = 0; j < word.length; j++) {
+            if (textSlice[j] !== word[j]) {
+              differences++;
+              if (differences > 1) break;
+            }
+          }
+          
+          if (differences <= 1) return true;
+        }
+        return false;
+      });
+    };
+    
+    const exactMatch = (text, queryWords) => {
+      const normalizedText = text.toLowerCase();
+      return queryWords.every(word => normalizedText.includes(word));
+    };
+    
+    for (const task of tasks) {
+      const taskName = task.name || '';
+      const taskNote = task.note || '';
+      const searchText = `${taskName} ${taskNote}`;
+      
+      let score = 0;
+      let matchType = '';
+      
+      // Check for matches using appropriate strategy
+      if (fuzzy) {
+        if (fuzzyMatch(taskName, queryWords)) {
+          score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
+          matchType = 'name_fuzzy';
+        } else if (fuzzyMatch(taskNote, queryWords)) {
+          score += 40;
+          matchType = 'note_fuzzy';
+        } else if (fuzzyMatch(searchText, queryWords)) {
+          score += 20;
+          matchType = 'content_fuzzy';
+        }
+      } else {
+        if (exactMatch(taskName, queryWords)) {
+          score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
+          matchType = 'name_exact';
+        } else if (exactMatch(taskNote, queryWords)) {
+          score += 40;
+          matchType = 'note_exact';
+        } else if (exactMatch(searchText, queryWords)) {
+          score += 20;
+          matchType = 'content_exact';
+        }
+      }
+      
+      // Apply scoring boosts
+      if (score > 0) {
+        if (taskName.toLowerCase().includes(normalizedQuery)) score += 20;
+        if (taskNote.toLowerCase().includes(normalizedQuery)) score += 10;
+        if (taskName.length < 50) score += 5;
+        if (task.flagged) score += 5;
+        
+        results.push({
+          task: task,
+          score: score,
+          matchType: matchType
+        });
+      }
+    }
+    
+    return results;
+  }
+  
+  // Relevance-based sorting for non-search queries
+  function sortByRelevance(tasks) {
+    return tasks.sort((a, b) => {
+      // Flagged tasks first
+      if (a.flagged !== b.flagged) return b.flagged - a.flagged;
+      
+      // Then by due date (earlier first, null last)
+      if (a.dueDate && b.dueDate) {
+        const dateDiff = a.dueDate.getTime() - b.dueDate.getTime();
+        if (dateDiff !== 0) return dateDiff;
+      } else if (a.dueDate && !b.dueDate) {
+        return -1;
+      } else if (!a.dueDate && b.dueDate) {
+        return 1;
+      }
+      
+      // Finally by name
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  lib.universalQuery = params => {
+    const startTime = Date.now();
+    
+    // Extract and normalize parameters
+    const searchQuery = params.search ? params.search.trim() : '';
+    const fuzzy = params.fuzzy !== undefined ? params.fuzzy : true;
+    const maxResults = params.maxResults || 100;
+    const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
+    const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
+    
+    // Determine optimal execution strategy
+    const strategy = determineExecutionStrategy(params);
+    
+    // Generate comprehensive cache key
+    const cacheKey = getSmartCacheKey('universalQuery', {
+      search: searchQuery.toLowerCase(),
+      fuzzy,
+      strategy,
+      // All filter parameters
+      dueBefore: params.dueBefore,
+      dueAfter: params.dueAfter,
+      deferBefore: params.deferBefore,
+      deferAfter: params.deferAfter,
+      minDuration: params.minDuration,
+      maxDuration: params.maxDuration,
+      flagged: params.flagged,
+      completed: params.completed,
+      blocked: params.blocked,
+      dropped: params.dropped,
+      active: params.active,
+      projectId: params.projectId,
+      tagId: params.tagId,
+      tagCombination: params.tagCombination,
+      includeCompleted,
+      includeDropped,
+      maxResults,
+      excludeProjectIds: (params.excludeProjectIds || []).sort(),
+      excludeTagIds: (params.excludeTagIds || []).sort(),
+      excludeFolderIds: (params.excludeFolderIds || []).sort(),
+      // Advanced metadata filters
+      hasEstimate: params.hasEstimate,
+      minEstimate: params.minEstimate,
+      maxEstimate: params.maxEstimate,
+      hasNotes: params.hasNotes,
+      hasDueDate: params.hasDueDate,
+      hasDeferDate: params.hasDeferDate,
+      isOverdue: params.isOverdue,
+      isDueToday: params.isDueToday,
+      isDueSoon: params.isDueSoon,
+      isAvailable: params.isAvailable
+    }, 'universal');
+    
+    // Check cache first
+    const cached = getCachedWithTTL(cacheKey, queryCache, CACHE_CONFIG.queryDataTTL);
+    if (cached) {
+      trackPerformance('universalQuery', startTime, true);
+      console.log(`universalQuery: ${Date.now() - startTime}ms (CACHE HIT, strategy: ${strategy})`);
+      return cached;
+    }
+    
+    // Validate tag combination if provided
+    if (params.tagCombination) {
+      const invalidTags = validateTagCombination(params.tagCombination);
+      if (invalidTags.length > 0) {
+        throw new Error(`Invalid tag IDs in tagCombination: ${invalidTags.join(', ')}`);
+      }
+    }
+    
+    // Get initial task set based on scope parameters
+    let sourceTasks;
+    if (params.projectId) {
+      const project = flattenedProjects.find(p => bareId(p.id) === params.projectId);
+      if (!project) {
+        throw new Error(`Project not found with ID: ${params.projectId}`);
+      }
+      sourceTasks = Array.from(project.flattenedTasks);
+    } else if (params.tagCombination) {
+      // For tag combinations, start with all tasks and filter in main loop
+      sourceTasks = Array.from(flattenedTasks);
+    } else if (params.tagId) {
+      // Pre-filter by single tag for performance
+      const tag = flattenedTags.find(t => bareId(t.id) === params.tagId);
+      if (!tag) {
+        throw new Error(`Tag not found with ID: ${params.tagId}`);
+      }
+      sourceTasks = Array.from(flattenedTasks).filter(task => 
+        task.tags.some(taskTag => bareId(taskTag.id) === params.tagId)
+      );
+    } else {
+      sourceTasks = Array.from(flattenedTasks);
+    }
+    
+    console.log(`[UNIVERSAL] Strategy: ${strategy}, Source tasks: ${sourceTasks.length}`);
+    
+    // Apply unified filtering
+    let filteredTasks = applyUniversalFilters(sourceTasks, params);
+    
+    console.log(`[UNIVERSAL] After filtering: ${filteredTasks.length} tasks`);
+    
+    // Apply search scoring if search query provided
+    let results;
+    if (searchQuery) {
+      const searchResults = applySearchScoring(filteredTasks, searchQuery, fuzzy);
+      
+      // Sort by search score (descending)
+      searchResults.sort((a, b) => {
+        if (b.score !== a.score) {
+          return b.score - a.score;
+        }
+        return a.task.name.localeCompare(b.task.name);
+      });
+      
+      // Apply limit and serialize with search metadata
+      const limitedResults = searchResults.slice(0, maxResults);
+      results = {
+        strategy: strategy,
+        search: searchQuery,
+        fuzzy: fuzzy,
+        totalMatches: searchResults.length,
+        returnedMatches: limitedResults.length,
+        executionTime: Date.now() - startTime,
+        tasks: limitedResults.map(result => ({
+          ...serializeTask(result.task),
+          searchScore: result.score,
+          matchType: result.matchType
+        }))
+      };
+    } else {
+      // No search - sort by relevance and return filtered results
+      const sortedTasks = sortByRelevance(filteredTasks);
+      const limitedResults = sortedTasks.slice(0, maxResults);
+      
+      results = {
+        strategy: strategy,
+        search: null,
+        fuzzy: null,
+        totalMatches: filteredTasks.length,
+        returnedMatches: limitedResults.length,
+        executionTime: Date.now() - startTime,
+        tasks: limitedResults.map(serializeTask)
+      };
+    }
+    
+    // Cache the result
+    setCachedWithTTL(cacheKey, results, queryCache, CACHE_CONFIG.maxCacheSize);
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('universalQuery', startTime, false);
+    console.log(`[TIMING] universalQuery completed in ${processingTime}ms (strategy: ${strategy}, ${results.totalMatches} matches, ${results.returnedMatches} returned)`);
+    
+    return results;
+  };
+
   lib.request = raw => {
     let msg;
     try { msg = JSON.parse(raw); }

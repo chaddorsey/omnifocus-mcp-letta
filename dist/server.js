@@ -262,6 +262,57 @@ server.tool("searchTasks", "Search tasks with full-text matching, exclusion filt
     const results = await callOmniFocus({ command: "searchTasks", args });
     return asJsonText(results);
 });
+server.tool("universalQuery", "Universal query interface combining search and structured filtering with intelligent optimization. Supports all searchTasks and queryTasks capabilities in a single optimized method.", {
+    // Search parameters
+    search: z.string().optional().describe("Optional search query to match against task names and notes - if provided, results include search scoring"),
+    fuzzy: z.boolean().optional().describe("Enable fuzzy matching for search queries (default: true)"),
+    // Scope and targeting parameters
+    projectId: z.string().optional().describe("Scope query to specific project UUID"),
+    tagId: z.string().optional().describe("Scope query to specific tag UUID"),
+    tagCombination: z.object({
+        and: z.array(z.string()).optional().describe("All of these tag UUIDs must be present"),
+        or: z.array(z.string()).optional().describe("At least one of these tag UUIDs must be present"),
+        any: z.array(z.string()).optional().describe("Legacy: equivalent to 'or' - at least one tag UUID must be present"),
+        not: z.array(z.string()).optional().describe("None of these tag UUIDs can be present")
+    }).optional().describe("Complex tag filtering with boolean logic (AND/OR/NOT operations)"),
+    // Date range filters
+    dueBefore: z.string().optional().describe("ISO date string for due date upper bound (find tasks due before this date)"),
+    dueAfter: z.string().optional().describe("ISO date string for due date lower bound (find tasks due after this date)"),
+    deferBefore: z.string().optional().describe("ISO date string for defer date upper bound (find tasks deferred before this date)"),
+    deferAfter: z.string().optional().describe("ISO date string for defer date lower bound (find tasks deferred after this date)"),
+    // Duration filters
+    minDuration: z.number().positive().optional().describe("Minimum estimated duration in minutes"),
+    maxDuration: z.number().positive().optional().describe("Maximum estimated duration in minutes"),
+    // Status filters
+    flagged: z.boolean().optional().describe("Filter for flagged tasks (true=only flagged, false=only unflagged)"),
+    completed: z.boolean().optional().describe("Filter for completed tasks (true=only completed, false=only incomplete)"),
+    blocked: z.boolean().optional().describe("Filter for blocked tasks (true=only blocked, false=only unblocked)"),
+    dropped: z.boolean().optional().describe("Filter for dropped tasks (true=only dropped, false=only active)"),
+    active: z.boolean().optional().describe("Filter for active tasks (true=only active, false=only dropped/inactive)"),
+    // Inclusion parameters
+    includeCompleted: z.boolean().optional().describe("Include completed tasks in results (default: false)"),
+    includeDropped: z.boolean().optional().describe("Include dropped/inactive tasks in results (default: false)"),
+    // Exclusion filters
+    excludeProjectIds: z.array(z.string()).optional().describe("Project UUIDs to exclude from results"),
+    excludeTagIds: z.array(z.string()).optional().describe("Tag UUIDs to exclude - tasks with any of these tags will be filtered out"),
+    excludeFolderIds: z.array(z.string()).optional().describe("Folder UUIDs to exclude - tasks in projects within these folders will be filtered out"),
+    // Advanced metadata filters
+    hasEstimate: z.boolean().optional().describe("Filter for tasks with/without time estimates (true=has estimate, false=no estimate)"),
+    minEstimate: z.number().positive().max(1440).optional().describe("Minimum time estimate in minutes (1-1440)"),
+    maxEstimate: z.number().positive().max(1440).optional().describe("Maximum time estimate in minutes (1-1440)"),
+    hasNotes: z.boolean().optional().describe("Filter for tasks with/without notes (true=has notes, false=no notes)"),
+    hasDueDate: z.boolean().optional().describe("Filter for tasks with/without due dates (true=has due date, false=no due date)"),
+    hasDeferDate: z.boolean().optional().describe("Filter for tasks with/without defer dates (true=has defer date, false=no defer date)"),
+    isOverdue: z.boolean().optional().describe("Filter for overdue tasks (true=overdue only, false=not overdue)"),
+    isDueToday: z.boolean().optional().describe("Filter for tasks due today (true=due today only, false=not due today)"),
+    isDueSoon: z.number().positive().max(365).optional().describe("Filter for tasks due within N days (1-365 days)"),
+    isAvailable: z.boolean().optional().describe("Filter for available tasks (true=available now, false=blocked/deferred)"),
+    // Result control
+    maxResults: z.number().int().positive().optional().describe("Maximum number of results to return (default: 100)")
+}, async (args) => {
+    const results = await callOmniFocus({ command: "universalQuery", args });
+    return asJsonText(results);
+});
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
