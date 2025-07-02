@@ -9,13 +9,13 @@ This document lists all tasks associated with PBI 3.
 | Task ID | Name                                     | Status   | Description                        |
 | :------ | :--------------------------------------- | :------- | :--------------------------------- |
 | 3-1     | [Implement advanced perspective CRUD operations](./3-1.md) | Done | Add getPerspective, createPerspective, updatePerspective, deletePerspective for full perspective management |
-| 3-2     | [Add perspective duplication and advanced operations](./3-2.md) | Proposed | Implement duplicatePerspective and setActivePerspective with validation |
+| 3-2     | [Add perspective duplication and advanced operations](./3-2.md) | Deferred | Implement duplicatePerspective and setActivePerspective with validation |
 | 3-3     | [Enhance inbox processing with bulk operations](./3-3.md) | Done | Add bulkProcessInbox for efficient inbox workflow management |
 | 3-4     | [Implement project hierarchy navigation system](./3-4.md) | Done | Add getProjectHierarchy and getProjectTree for complete project tree access |
 | 3-5     | [Add project group type management](./3-5.md) | Done | Implement getProjectGroupType and setProjectGroupType for parallel/sequential control |
 | 3-6     | [Add project completion behavior management](./3-6.md) | Done | Implement getProjectCompletionBehavior and setProjectCompletionBehavior for workflow control |
 | 3-7     | [Add task group type management for parent tasks](./3-7.md) | Done | Implement getTaskGroupType and setTaskGroupType for subtask completion workflows |
-| 3-8     | [Register advanced perspective tools in MCP server](./3-8.md) | Proposed | Register perspective CRUD operations with comprehensive schemas and validation |
+| 3-8     | [Register advanced perspective tools in MCP server](./3-8.md) | Deferred | Register perspective CRUD operations with comprehensive schemas and validation |
 | 3-9     | [Register project management tools in MCP server](./3-9.md) | Done | Register group type and completion behavior tools with proper validation |
 | 3-10    | [Implement organizational context intelligence](./3-10.md) | Set Aside | Add pattern recognition and context-aware suggestions for organizational optimization |
 | 3-11    | [Add comprehensive organizational validation](./3-11.md) | Set Aside | Implement integrity checking for perspective modifications and group type changes |
