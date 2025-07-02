@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { callOmniFocus } from "./bridge.js";
+import * as bplist from "bplist-parser";
 const server = new McpServer({
     name: "omnifocus",
     version: "1.0.0",
@@ -146,6 +147,233 @@ server.tool("listTasksByPerspective", "Get all tasks currently visible in a spec
     limit: z.number().int().positive().optional().describe("Maximum number of tasks to return")
 }, async (args) => {
     const result = await callOmniFocus({ command: "listTasksByPerspective", args });
+    return asJsonText(result);
+});
+server.tool("getPerspective", "Get detailed information about a specific perspective including configuration details for custom perspectives with full binary plist parsing", {
+    perspectiveId: z.string().describe("The perspective ID or name to retrieve details for")
+}, async ({ perspectiveId }) => {
+    const rawResult = await callOmniFocus({ command: "getPerspective", args: { perspectiveId } });
+    // Parse the JSON string if needed
+    let result;
+    if (typeof rawResult === 'string') {
+        try {
+            result = JSON.parse(rawResult);
+        }
+        catch (parseError) {
+            return asJsonText({
+                error: "Failed to parse JSON result from OmniFocus",
+                parseError: parseError.message,
+                rawResult: rawResult.substring(0, 500) + '...'
+            });
+        }
+    }
+    else {
+        result = rawResult;
+    }
+    // Ensure we have the expected result structure
+    if (!result || !result.result) {
+        return asJsonText({
+            error: "No valid result structure after parsing",
+            resultType: typeof result,
+            resultKeys: result ? Object.keys(result) : [],
+            originalResult: result
+        });
+    }
+    // If we have binary plist data, parse it on the server side
+    // Debug: Log the condition check
+    const hasConfigFormat = result?.result?.configFormat === 'binary-plist';
+    const hasBase64Data = !!result?.result?.configuration?.base64Data;
+    // Add debug info to response
+    if (!result.result.serverSideProcessing) {
+        result.result.serverSideProcessing = {
+            conditionCheck: {
+                hasConfigFormat,
+                hasBase64Data,
+                configFormat: result?.result?.configFormat,
+                hasConfiguration: !!result?.result?.configuration,
+                willProcess: hasConfigFormat && hasBase64Data
+            }
+        };
+    }
+    if (hasConfigFormat && hasBase64Data) {
+        try {
+            // Add processing status
+            result.result.serverSideProcessing.status = 'attempting-parse';
+            // Decode the base64 data to binary
+            const binaryData = Buffer.from(result.result.configuration.base64Data, 'base64');
+            result.result.serverSideProcessing.binaryDataLength = binaryData.length;
+            // Parse the binary plist
+            const parsedPlist = bplist.parseBuffer(binaryData);
+            result.result.serverSideProcessing.parseResult = {
+                success: !!parsedPlist,
+                arrayLength: parsedPlist ? parsedPlist.length : 0,
+                hasFirstElement: !!(parsedPlist && parsedPlist[0])
+            };
+            if (parsedPlist && parsedPlist.length > 0) {
+                const perspectiveConfig = parsedPlist[0]; // Binary plists usually have the main object as first element
+                // Enhance the result with parsed configuration
+                result.result.configuration.parsed = perspectiveConfig;
+                result.result.configuration.parsingSuccess = true;
+                // Parse filterRules if it's a JSON string
+                let parsedFilterRules = perspectiveConfig.filterRules || [];
+                if (typeof perspectiveConfig.filterRules === 'string') {
+                    try {
+                        parsedFilterRules = JSON.parse(perspectiveConfig.filterRules);
+                    }
+                    catch (parseError) {
+                        parsedFilterRules = [];
+                        result.result.configuration.filterRulesParseError = parseError.message;
+                    }
+                }
+                // Extract detailed view configuration from viewState
+                const viewState = perspectiveConfig.viewState || {};
+                const extractedViewMode = viewState.viewMode || perspectiveConfig.viewMode || null;
+                const viewModeState = viewState.viewModeState || {};
+                // Extract view-specific settings
+                let detailedViewSettings = {
+                    viewMode: extractedViewMode,
+                    sortOrder: perspectiveConfig.sortOrder || null,
+                    groupBy: perspectiveConfig.groupBy || null,
+                    useSavedColumns: perspectiveConfig.useSavedColumns || false,
+                    useCustomOrderWhenUngrouped: perspectiveConfig.useCustomOrderWhenUngrouped || false,
+                    useSavedFocus: perspectiveConfig.useSavedFocus || false,
+                    useSavedExpansion: perspectiveConfig.useSavedExpansion || false
+                };
+                // Add view mode specific settings
+                if (extractedViewMode && viewModeState[extractedViewMode]) {
+                    detailedViewSettings.viewModeSpecific = {
+                        mode: extractedViewMode,
+                        settings: viewModeState[extractedViewMode]
+                    };
+                }
+                // Extract column information if available
+                if (perspectiveConfig.columns || perspectiveConfig.columnConfiguration) {
+                    detailedViewSettings.columnConfiguration = perspectiveConfig.columns || perspectiveConfig.columnConfiguration;
+                }
+                // Extract and organize key configuration elements
+                const organizedConfig = {
+                    viewSettings: detailedViewSettings,
+                    filterSettings: {
+                        filterRules: parsedFilterRules,
+                        topLevelFilterAggregation: perspectiveConfig.topLevelFilterAggregation || null,
+                        sidebarFilter: perspectiveConfig.sidebarFilter || null
+                    },
+                    displaySettings: {
+                        viewState: perspectiveConfig.viewState || {},
+                        version: perspectiveConfig.version || null,
+                        collation: perspectiveConfig.collation || viewState?.viewModeState?.[extractedViewMode]?.collation || null,
+                        sidebarFilter: perspectiveConfig.sidebarFilter || viewState?.viewModeState?.[extractedViewMode]?.sidebarFilter || null,
+                        // Extract any additional display preferences
+                        additionalSettings: {
+                            hasCustomLayout: !!(perspectiveConfig.layout || perspectiveConfig.layoutConfiguration),
+                            hasCustomSorting: !!(perspectiveConfig.sortOrder || perspectiveConfig.sortConfiguration),
+                            hasCustomGrouping: !!(perspectiveConfig.groupBy || perspectiveConfig.groupConfiguration),
+                            hasViewModeState: !!viewModeState[extractedViewMode],
+                            viewStateKeys: viewState ? Object.keys(viewState) : []
+                        }
+                    },
+                    metadata: {
+                        name: perspectiveConfig.name || result.result.name,
+                        allKeys: Object.keys(perspectiveConfig)
+                    },
+                    enhancements: {
+                        parsedFilterRules: Array.isArray(parsedFilterRules) && parsedFilterRules.length > 0,
+                        extractedViewModeDetails: !!viewModeState[extractedViewMode],
+                        foundColumnConfiguration: !!(perspectiveConfig.columns || perspectiveConfig.columnConfiguration),
+                        enhancedDisplaySettings: true,
+                        nextStepsNeeded: [
+                            ...(parsedFilterRules.some((rule) => rule.actionWithinFocus || rule.actionHasAllOfTags || rule.actionHasAnyOfTags) ?
+                                ['Resolve filter reference IDs to human-readable names'] : []),
+                            ...(perspectiveConfig.useSavedColumns && !(perspectiveConfig.columns || perspectiveConfig.columnConfiguration) ?
+                                ['Extract detailed column configuration'] : []),
+                            ...(!perspectiveConfig.sortOrder ? ['Extract sort order configuration'] : []),
+                            ...(!perspectiveConfig.groupBy ? ['Extract grouping configuration'] : [])
+                        ]
+                    }
+                };
+                result.result.configuration.organized = organizedConfig;
+                // Extract specific filter details if available
+                if (parsedFilterRules && Array.isArray(parsedFilterRules)) {
+                    const filterDetails = parsedFilterRules.map((rule) => {
+                        const ruleType = typeof rule === 'object' ? Object.keys(rule)[0] : 'unknown';
+                        const ruleValue = rule;
+                        // Create enhanced rule description
+                        let description = 'Unknown filter rule';
+                        if (typeof rule === 'object') {
+                            const key = Object.keys(rule)[0];
+                            const value = rule[key];
+                            switch (key) {
+                                case 'actionAvailability':
+                                    description = `Tasks with availability: ${value}`;
+                                    break;
+                                case 'actionWithinFocus':
+                                    description = `Tasks within focus (IDs: ${Array.isArray(value) ? value.join(', ') : value})`;
+                                    break;
+                                case 'actionHasAllOfTags':
+                                    description = `Tasks with all tags (IDs: ${Array.isArray(value) ? value.join(', ') : value})`;
+                                    break;
+                                case 'actionHasAnyOfTags':
+                                    description = `Tasks with any tags (IDs: ${Array.isArray(value) ? value.join(', ') : value})`;
+                                    break;
+                                case 'aggregateRules':
+                                    // Handle complex aggregate rules with proper type interpretation
+                                    if (Array.isArray(value) && rule.aggregateType) {
+                                        const ruleDescriptions = value.map((subRule) => {
+                                            const subKey = Object.keys(subRule)[0];
+                                            const subValue = subRule[subKey];
+                                            switch (subKey) {
+                                                case 'actionHasAnyOfTags':
+                                                    return rule.aggregateType === 'none'
+                                                        ? `EXCLUDES tasks with any of these tags (IDs: ${Array.isArray(subValue) ? subValue.join(', ') : subValue})`
+                                                        : `INCLUDES tasks with any of these tags (IDs: ${Array.isArray(subValue) ? subValue.join(', ') : subValue})`;
+                                                case 'actionHasAllOfTags':
+                                                    return rule.aggregateType === 'none'
+                                                        ? `EXCLUDES tasks with all of these tags (IDs: ${Array.isArray(subValue) ? subValue.join(', ') : subValue})`
+                                                        : `INCLUDES tasks with all of these tags (IDs: ${Array.isArray(subValue) ? subValue.join(', ') : subValue})`;
+                                                default:
+                                                    return `${subKey}: ${JSON.stringify(subValue)}`;
+                                            }
+                                        });
+                                        description = `Aggregate filter (${rule.aggregateType}): ${ruleDescriptions.join(', ')}`;
+                                    }
+                                    else {
+                                        description = `Aggregate rules: ${JSON.stringify(value)}`;
+                                    }
+                                    break;
+                                default:
+                                    description = `${key}: ${JSON.stringify(value)}`;
+                            }
+                        }
+                        return {
+                            type: ruleType,
+                            value: ruleValue,
+                            description: description,
+                            readable: JSON.stringify(rule, null, 2),
+                            needsResolution: ruleType === 'actionWithinFocus' || ruleType === 'actionHasAllOfTags' || ruleType === 'actionHasAnyOfTags' || ruleType === 'aggregateRules'
+                        };
+                    });
+                    result.result.configuration.organized.filterSettings.filterDetails = filterDetails;
+                }
+            }
+            else {
+                result.result.configuration.parsingError = "No data found in parsed plist";
+            }
+        }
+        catch (parseError) {
+            result.result.configuration.parsingError = `Failed to parse binary plist: ${parseError.message}`;
+            result.result.configuration.parsingSuccess = false;
+            result.result.serverSideProcessing.error = {
+                message: parseError.message,
+                stack: parseError.stack,
+                status: 'parse-failed'
+            };
+        }
+    }
+    else {
+        // Add info about why processing didn't happen
+        result.result.serverSideProcessing.status = 'skipped';
+        result.result.serverSideProcessing.reason = !hasConfigFormat ? 'not-binary-plist' : 'no-base64-data';
+    }
     return asJsonText(result);
 });
 server.tool("listFolders", "Return folders with optional filtering and hierarchy navigation", {

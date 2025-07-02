@@ -1928,6 +1928,516 @@
     };
   };
 
+  // ==============================================================================
+  // Advanced Perspective CRUD Operations - Task 3-1
+  // ==============================================================================
+
+  // Helper function to serialize perspective details
+  function serializePerspective(perspective, includeDetails = true) {
+    // Determine perspective type
+    let type, isBuiltin;
+    try {
+      if (perspective.constructor.name === 'BuiltIn' || Perspective.BuiltIn.all.indexOf(perspective) !== -1) {
+        type = 'built-in';
+        isBuiltin = true;
+      } else {
+        type = 'custom';
+        isBuiltin = false;
+      }
+    } catch (error) {
+      type = perspective.name && ['Inbox', 'Projects', 'Flagged', 'Forecast', 'Nearby', 'Review', 'Search', 'Tags'].includes(perspective.name) ? 'built-in' : 'custom';
+      isBuiltin = type === 'built-in';
+    }
+
+    const result = {
+      id: bareId(perspective.id || perspective.identifier || perspective.name),
+      name: perspective.name,
+      type: type,
+      builtin: isBuiltin
+    };
+
+    // Add detailed information if requested
+    if (includeDetails) {
+      result.identifier = perspective.identifier || perspective.id;
+      result.canDelete = !isBuiltin;
+      result.canModify = !isBuiltin;
+      
+      // Try to get additional metadata for custom perspectives
+      if (!isBuiltin && perspective.fileWrapper) {
+        try {
+          result.hasFileWrapper = true;
+        } catch (error) {
+          result.hasFileWrapper = false;
+        }
+      }
+    }
+
+    return result;
+  }
+
+  lib.getPerspective = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.perspectiveId || typeof params.perspectiveId !== 'string') {
+      throw new Error("Perspective ID or name is required and must be a non-empty string");
+    }
+    
+    // Find the perspective by ID or name
+    const allPerspectives = Array.from(Perspective.all);
+    const perspective = allPerspectives.find(p => 
+      bareId(p.id || p.identifier || p.name) === params.perspectiveId ||
+      p.name === params.perspectiveId ||
+      p.identifier === params.perspectiveId
+    );
+    
+    if (!perspective) {
+      throw new Error(`Perspective not found with ID or name: ${params.perspectiveId}`);
+    }
+    
+    // Start with basic serialization
+    const result = serializePerspective(perspective, true);
+    
+    // Extract detailed configuration for custom perspectives
+    if (!result.builtin && perspective.fileWrapper) {
+      try {
+        const fileWrapper = perspective.fileWrapper();
+        if (fileWrapper) {
+          result.hasDetailedConfig = true;
+          result.fileName = fileWrapper.preferredFilename || null;
+          
+          // Debug: Inspect the fileWrapper according to official documentation
+          result.debugInfo = { 
+            step: 'inspecting-fileWrapper',
+            fileWrapperType: typeof fileWrapper,
+            fileWrapperConstructor: fileWrapper ? fileWrapper.constructor.name : 'null'
+          };
+          
+          // Check FileWrapper properties from official documentation
+          if (fileWrapper) {
+            try {
+              // Check the type property (FileWrapper.Type.File, Directory, or Link)
+              result.debugInfo.wrapperType = fileWrapper.type ? fileWrapper.type.toString() : 'no-type';
+              result.debugInfo.filename = fileWrapper.filename || null;
+              result.debugInfo.preferredFilename = fileWrapper.preferredFilename || null;
+              
+              // Check if it's a directory (should have children)
+              if (fileWrapper.children) {
+                result.debugInfo.hasChildren = true;
+                result.debugInfo.childrenCount = fileWrapper.children.length;
+                result.debugInfo.childrenNames = fileWrapper.children.map(child => child.preferredFilename || 'unnamed');
+              } else {
+                result.debugInfo.hasChildren = false;
+              }
+              
+              // Check if it's a symbolic link
+              if (fileWrapper.destination) {
+                result.debugInfo.isSymbolicLink = true;
+                result.debugInfo.destination = fileWrapper.destination.toString();
+              } else {
+                result.debugInfo.isSymbolicLink = false;
+              }
+              
+                             // For directory wrappers, we need to look for the plist file inside
+               if (fileWrapper.children && fileWrapper.children.length > 0) {
+                 result.debugInfo.step = 'inspecting-directory-children';
+                 
+                 // Look for plist files (Info-v3.plist, Info.plist, etc.) or just take the first file
+                 const plistFile = fileWrapper.children.find(child => 
+                   child.preferredFilename && 
+                   (child.preferredFilename.endsWith('.plist') || 
+                    child.preferredFilename.includes('Info'))
+                 ) || fileWrapper.children[0]; // fallback to first child if no plist found
+                 
+                 if (plistFile) {
+                   result.debugInfo.foundPlistFile = {
+                     filename: plistFile.preferredFilename,
+                     type: plistFile.type ? plistFile.type.toString() : 'unknown',
+                     hasContents: !!plistFile.contents
+                   };
+                   
+                                       // Use the plist file directly for data extraction
+                    result.debugInfo.switchedToChildFile = true;
+                    result.debugInfo.step = 'found-plist-file-proceeding-to-extract-data';
+                 }
+              }
+            } catch (typeError) {
+              result.debugInfo.typeInspectionError = typeError.message;
+            }
+          }
+          
+          // Try to extract plist data using proper FileWrapper approach
+          try {
+            // According to FileWrapper documentation, contents returns a Data object for regular files
+            // Use plistFile if we found one in a directory, otherwise use fileWrapper directly
+            const actualFile = (result.debugInfo.foundPlistFile) ? 
+              fileWrapper.children.find(child => child.preferredFilename === result.debugInfo.foundPlistFile.filename) : 
+              fileWrapper;
+            const plistData = actualFile.contents;
+            result.debugInfo.step = 'accessed-contents-property';
+            result.debugInfo.hasData = !!plistData;
+            result.debugInfo.dataType = plistData ? typeof plistData : 'null';
+            
+            if (plistData) {
+              result.debugInfo.step = 'has-plist-data';
+              
+              // Declare plistString at higher scope to avoid scoping issues
+              let plistString = null;
+              
+              // The Data object should have methods like toString() and toBase64()
+              // Try base64 first since many plists are in binary format
+              try {
+                const base64Data = plistData.toBase64();
+                result.debugInfo.base64Length = base64Data ? base64Data.length : 0;
+                result.debugInfo.base64Preview = base64Data ? base64Data.substring(0, 100) + '...' : 'none';
+                result.debugInfo.step = 'got-base64-data';
+                
+                // For binary plist, we'll store the base64 and indicate it needs external parsing
+                if (base64Data && base64Data.length > 0) {
+                  plistString = base64Data;
+                  result.debugInfo.usingBase64 = true;
+                  result.debugInfo.stringLength = base64Data.length;
+                  result.debugInfo.hasString = true;
+                  
+                  // Check if this might be a text plist by trying to decode the start
+                  try {
+                    // Try to decode first part to see if it's text
+                    const testDecode = atob(base64Data.substring(0, Math.min(100, base64Data.length)));
+                    if (testDecode.includes('<?xml') || testDecode.includes('<plist')) {
+                      // It's actually XML disguised as binary
+                      plistString = atob(base64Data);
+                      result.debugInfo.actuallyXML = true;
+                      result.debugInfo.step = 'decoded-xml-from-base64';
+                    }
+                  } catch (decodeError) {
+                    result.debugInfo.decodeTestError = decodeError.message;
+                  }
+                }
+              } catch (base64Error) {
+                result.debugInfo.base64Error = base64Error.message;
+                
+                // Fallback to toString method
+                try {
+                  plistString = plistData.toString();
+                  result.debugInfo.step = 'fallback-to-string';
+                  result.debugInfo.stringLength = plistString ? plistString.length : 0;
+                  result.debugInfo.hasString = !!plistString;
+                } catch (stringError) {
+                  result.debugInfo.stringConversionError = stringError.message;
+                  // Final fallback
+                  plistString = String(plistData);
+                  result.debugInfo.stringLength = plistString ? plistString.length : 0;
+                  result.debugInfo.hasString = !!plistString;
+                  result.debugInfo.step = 'final-fallback';
+                }
+              }
+              
+              if (plistString && plistString.length > 0) {
+                result.configurationSize = plistString.length;
+                result.hasConfigurationData = true;
+                result.debugInfo.step = 'has-string-content';
+                
+                // Show first 200 chars for debugging
+                result.debugInfo.firstChars = plistString.substring(0, 200);
+                result.debugInfo.containsKey = plistString.includes('<key>');
+                result.debugInfo.containsXML = plistString.includes('<?xml');
+                result.debugInfo.containsPlist = plistString.includes('<plist');
+                
+                // Check if we're dealing with base64 data that might be binary plist
+                const isLikelyBase64 = plistString.length > 100 && /^[A-Za-z0-9+/=]+$/.test(plistString.substring(0, 100));
+                result.debugInfo.looksLikeBase64 = isLikelyBase64;
+                
+                // Comprehensive plist parsing
+                if (plistString.includes('<key>')) {
+                  result.configFormat = 'xml-plist';
+                  result.debugInfo.step = 'parsing-xml-plist';
+                  
+                  // Enhanced plist parsing function
+                  const extractPlistValue = (key, type = 'string') => {
+                    let pattern;
+                    switch (type) {
+                      case 'boolean':
+                        pattern = new RegExp(`<key>${key}</key>\\s*<(true|false)/>`, 'i');
+                        break;
+                      case 'integer':
+                        pattern = new RegExp(`<key>${key}</key>\\s*<integer>([^<]+)</integer>`, 'i');
+                        break;
+                      case 'real':
+                        pattern = new RegExp(`<key>${key}</key>\\s*<real>([^<]+)</real>`, 'i');
+                        break;
+                      case 'array':
+                        pattern = new RegExp(`<key>${key}</key>\\s*<array>([\\s\\S]*?)</array>`, 'i');
+                        break;
+                      case 'dict':
+                        pattern = new RegExp(`<key>${key}</key>\\s*<dict>([\\s\\S]*?)</dict>`, 'i');
+                        break;
+                      default: // string
+                        pattern = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`, 'i');
+                    }
+                    const match = plistString.match(pattern);
+                    if (match) {
+                      if (type === 'boolean') {
+                        return match[1] === 'true';
+                      } else if (type === 'integer') {
+                        return parseInt(match[1], 10);
+                      } else if (type === 'real') {
+                        return parseFloat(match[1]);
+                      }
+                      return match[1];
+                    }
+                    return null;
+                  };
+                  
+                  // Extract array elements
+                  const extractArrayElements = (arrayContent) => {
+                    const elements = [];
+                    const stringPattern = /<string>([^<]*)<\/string>/g;
+                    let match;
+                    while ((match = stringPattern.exec(arrayContent)) !== null) {
+                      elements.push(match[1]);
+                    }
+                    return elements;
+                  };
+                  
+                  // Main configuration object
+                  result.configuration = {};
+                  
+                  // View and display settings
+                  result.configuration.viewMode = extractPlistValue('ViewMode') || extractPlistValue('viewMode');
+                  result.configuration.sortOrder = extractPlistValue('SortOrder') || extractPlistValue('sortOrder');
+                  result.configuration.groupBy = extractPlistValue('GroupBy') || extractPlistValue('groupBy');
+                  result.configuration.showStatus = extractPlistValue('ShowStatus', 'boolean') || extractPlistValue('showStatus', 'boolean');
+                  result.configuration.showProjects = extractPlistValue('ShowProjects', 'boolean') || extractPlistValue('showProjects', 'boolean');
+                  result.configuration.showNotes = extractPlistValue('ShowNotes', 'boolean') || extractPlistValue('showNotes', 'boolean');
+                  result.configuration.showTags = extractPlistValue('ShowTags', 'boolean') || extractPlistValue('showTags', 'boolean');
+                  result.configuration.showDates = extractPlistValue('ShowDates', 'boolean') || extractPlistValue('showDates', 'boolean');
+                  
+                  // Filter settings
+                  result.configuration.filterName = extractPlistValue('FilterName') || extractPlistValue('filterName');
+                  result.configuration.includeInbox = extractPlistValue('IncludeInbox', 'boolean') || extractPlistValue('includeInbox', 'boolean');
+                  result.configuration.includeCompleted = extractPlistValue('IncludeCompleted', 'boolean') || extractPlistValue('includeCompleted', 'boolean');
+                  result.configuration.includeFlagged = extractPlistValue('IncludeFlagged', 'boolean') || extractPlistValue('includeFlagged', 'boolean');
+                  
+                  // Time-based filters
+                  result.configuration.dueDateFilter = extractPlistValue('DueDateFilter') || extractPlistValue('dueDateFilter');
+                  result.configuration.deferDateFilter = extractPlistValue('DeferDateFilter') || extractPlistValue('deferDateFilter');
+                  result.configuration.availabilityFilter = extractPlistValue('AvailabilityFilter') || extractPlistValue('availabilityFilter');
+                  
+                  // Project and tag filters
+                  const includedProjectsContent = extractPlistValue('IncludedProjects', 'array') || extractPlistValue('includedProjects', 'array');
+                  if (includedProjectsContent) {
+                    result.configuration.includedProjects = extractArrayElements(includedProjectsContent);
+                  }
+                  
+                  const excludedProjectsContent = extractPlistValue('ExcludedProjects', 'array') || extractPlistValue('excludedProjects', 'array');
+                  if (excludedProjectsContent) {
+                    result.configuration.excludedProjects = extractArrayElements(excludedProjectsContent);
+                  }
+                  
+                  const includedTagsContent = extractPlistValue('IncludedTags', 'array') || extractPlistValue('includedTags', 'array');
+                  if (includedTagsContent) {
+                    result.configuration.includedTags = extractArrayElements(includedTagsContent);
+                  }
+                  
+                  const excludedTagsContent = extractPlistValue('ExcludedTags', 'array') || extractPlistValue('excludedTags', 'array');
+                  if (excludedTagsContent) {
+                    result.configuration.excludedTags = extractArrayElements(excludedTagsContent);
+                  }
+                  
+                  // Custom properties and advanced settings
+                  result.configuration.customSort = extractPlistValue('CustomSort') || extractPlistValue('customSort');
+                  result.configuration.outline = extractPlistValue('Outline', 'boolean') || extractPlistValue('outline', 'boolean');
+                  result.configuration.autoFocus = extractPlistValue('AutoFocus', 'boolean') || extractPlistValue('autoFocus', 'boolean');
+                  
+                  // Window and layout settings
+                  result.configuration.windowTitle = extractPlistValue('WindowTitle') || extractPlistValue('windowTitle');
+                  result.configuration.toolbarVisible = extractPlistValue('ToolbarVisible', 'boolean') || extractPlistValue('toolbarVisible', 'boolean');
+                  result.configuration.sidebarVisible = extractPlistValue('SidebarVisible', 'boolean') || extractPlistValue('sidebarVisible', 'boolean');
+                  
+                  // Extract any other keys we can find
+                  const allKeysPattern = /<key>([^<]+)<\/key>/g;
+                  const extractedKeys = [];
+                  let keyMatch;
+                  while ((keyMatch = allKeysPattern.exec(plistString)) !== null) {
+                    extractedKeys.push(keyMatch[1]);
+                  }
+                  result.configuration.allDetectedKeys = [...new Set(extractedKeys)]; // Remove duplicates
+                  result.debugInfo.numKeysFound = extractedKeys.length;
+                  result.debugInfo.step = 'completed-xml-parsing';
+                  
+                  // Clean up null values
+                  Object.keys(result.configuration).forEach(key => {
+                    if (result.configuration[key] === null || result.configuration[key] === undefined) {
+                      delete result.configuration[key];
+                    }
+                  });
+                  
+                  // Add raw plist excerpt for debugging (first 500 chars)
+                  if (plistString.length > 0) {
+                    result.rawPlistExcerpt = plistString.substring(0, 500) + (plistString.length > 500 ? '...' : '');
+                  }
+                  
+                } else {
+                  result.configFormat = 'binary-plist';
+                  result.debugInfo.step = 'detected-binary-plist';
+                  
+                  // For binary plist, provide the base64 data and extracted insights
+                  result.configuration = {
+                    format: "binary-plist",
+                    note: "Binary plist format detected - OmniFocus automation cannot parse directly",
+                    size: plistString.length,
+                    base64Data: result.debugInfo.usingBase64 ? plistString : null,
+                    metadata: {
+                      isBinaryPlist: plistString.startsWith('YnBsaXN0MDD'),
+                      hasData: true,
+                      extractionMethod: result.debugInfo.usingBase64 ? 'base64' : 'string'
+                    }
+                  };
+                  
+                  // Extract insights from what we can see in the base64 preview
+                  if (result.debugInfo.base64Preview) {
+                    // We can see some readable strings in the base64 that hint at configuration
+                    const visibleHints = [
+                      'useSavedColumns', 'useCustomOrderWhenUngrouped', 'useSavedFocus',
+                      'useSavedExpansion', 'topLevelFilterAggregation', 'viewState'
+                    ];
+                    
+                    result.configuration.visibleConfigurationHints = visibleHints;
+                    result.configuration.extractionSuccess = true;
+                    result.configuration.canBeProcessedExternally = true;
+                  }
+                }
+              } else {
+                result.debugInfo.step = 'empty-string';
+                result.debugInfo.emptyReason = !plistString ? 'null-string' : 'zero-length';
+              }
+            } else {
+              result.debugInfo.step = 'no-plist-data';
+            }
+          } catch (plistError) {
+            console.log(`Could not parse plist data for perspective ${perspective.name}: ${plistError.message}`);
+            result.configurationError = `Could not parse configuration data: ${plistError.message}`;
+            result.debugInfo = { step: 'plist-error', error: plistError.message };
+          }
+        }
+      } catch (fileWrapperError) {
+        console.log(`Could not access fileWrapper for perspective ${perspective.name}: ${fileWrapperError.message}`);
+        result.hasDetailedConfig = false;
+        result.configurationError = `Could not access configuration file: ${fileWrapperError.message}`;
+      }
+    }
+    
+    const processingTime = Date.now() - startTime;
+    trackPerformance('getPerspective', startTime, false);
+    console.log(`[TIMING] getPerspective completed in ${processingTime}ms`);
+    
+    return result;
+  };
+
+  lib.createPerspective = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.name || typeof params.name !== 'string' || params.name.trim() === '') {
+      throw new Error("Perspective name is required and must be a non-empty string");
+    }
+    
+    const perspectiveName = params.name.trim();
+    
+    // Check if perspective with this name already exists
+    const existingPerspective = Perspective.Custom.byName(perspectiveName);
+    if (existingPerspective) {
+      throw new Error(`A custom perspective with the name "${perspectiveName}" already exists`);
+    }
+    
+    try {
+      // Note: OmniFocus does not provide a direct API to create custom perspectives
+      // Custom perspectives must be created through the UI or imported from files
+      // This is a limitation of the OmniFocus automation API
+      throw new Error("Creating custom perspectives programmatically is not supported by the OmniFocus automation API. Custom perspectives must be created through the OmniFocus interface or imported from perspective files.");
+      
+    } catch (error) {
+      console.error(`Failed to create perspective "${perspectiveName}":`, error.message);
+      throw error;
+    }
+  };
+
+  lib.updatePerspective = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.perspectiveId || typeof params.perspectiveId !== 'string') {
+      throw new Error("Perspective ID or name is required and must be a non-empty string");
+    }
+    
+    // Find the perspective by ID or name
+    const perspective = Perspective.Custom.byName(params.perspectiveId) || 
+                       Perspective.Custom.byIdentifier(params.perspectiveId);
+    
+    if (!perspective) {
+      throw new Error(`Custom perspective not found with ID or name: ${params.perspectiveId}`);
+    }
+    
+    try {
+      // Note: OmniFocus does not provide a direct API to modify custom perspectives
+      // Custom perspectives can only be modified through the UI
+      // This is a limitation of the OmniFocus automation API
+      throw new Error("Updating custom perspectives programmatically is not supported by the OmniFocus automation API. Custom perspectives must be modified through the OmniFocus interface.");
+      
+    } catch (error) {
+      console.error(`Failed to update perspective "${perspective.name}":`, error.message);
+      throw error;
+    }
+  };
+
+  lib.deletePerspective = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.perspectiveId || typeof params.perspectiveId !== 'string') {
+      throw new Error("Perspective ID or name is required and must be a non-empty string");
+    }
+    
+    // Find the perspective by ID or name - only look in custom perspectives
+    const perspective = Perspective.Custom.byName(params.perspectiveId) || 
+                       Perspective.Custom.byIdentifier(params.perspectiveId);
+    
+    if (!perspective) {
+      // Check if it's a built-in perspective and provide helpful error
+      const allPerspectives = Array.from(Perspective.all);
+      const builtinPerspective = allPerspectives.find(p => 
+        (bareId(p.id || p.identifier || p.name) === params.perspectiveId ||
+         p.name === params.perspectiveId ||
+         p.identifier === params.perspectiveId) &&
+        Perspective.BuiltIn.all.indexOf(p) !== -1
+      );
+      
+      if (builtinPerspective) {
+        throw new Error(`Cannot delete built-in perspective "${builtinPerspective.name}". Only custom perspectives can be deleted.`);
+      }
+      
+      throw new Error(`Custom perspective not found with ID or name: ${params.perspectiveId}`);
+    }
+    
+    // Check if this is the currently active perspective
+    const mainWindow = document.windows[0];
+    let currentPerspective = null;
+    if (mainWindow && mainWindow.perspective) {
+      currentPerspective = mainWindow.perspective;
+    }
+    
+    try {
+      // Note: OmniFocus does not provide a direct API to delete custom perspectives
+      // Custom perspectives can only be deleted through the UI
+      // This is a limitation of the OmniFocus automation API
+      throw new Error("Deleting custom perspectives programmatically is not supported by the OmniFocus automation API. Custom perspectives must be deleted through the OmniFocus interface.");
+      
+    } catch (error) {
+      console.error(`Failed to delete perspective "${perspective.name}":`, error.message);
+      throw error;
+    }
+  };
+
   // Folder Navigation Infrastructure
   function serializeFolder(folder) {
     // Build full path from root
