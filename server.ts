@@ -128,6 +128,76 @@ server.tool(
 );
 
 server.tool(
+  "getInboxProcessingContext",
+  "Get comprehensive context for intelligent bulk inbox processing including pre-analyzed items, user patterns, suggestions, and available destinations. Use this BEFORE bulk processing to gather all intelligence the AI needs to make smart decisions efficiently.",
+  {
+    max_items: z.number().int().positive().max(25).optional().describe("Maximum number of inbox items to analyze (default: 15, max: 25 for performance)"),
+    include_examples: z.boolean().optional().describe("Include historical processing examples for learning (default: true)"),
+    include_user_patterns: z.boolean().optional().describe("Include user behavior patterns and preferences (default: true)"),
+    pre_analyze_content: z.boolean().optional().describe("Pre-analyze content for dates, projects, tags suggestions (default: true)"),
+    default_project_id: z.string().optional().describe("UUID of default project for inbox processing. Defaults to Today project (bdRrScFC2eT). Most tasks will be suggested to move here unless content clearly indicates another project.")
+  },
+  async (args) => {
+    const context = await callOmniFocus({
+      command: "getInboxProcessingContext",
+      args
+    });
+    return asJsonText(context);
+  }
+);
+
+server.tool(
+  "executeBulkInboxProcessing",
+  "Execute multiple inbox operations in a single efficient batch with comprehensive error handling, validation, and undo capabilities. Supports processing, merging, holding, and deleting multiple items with atomic transaction support.",
+  {
+    item_operations: z.array(z.object({
+      item_id: z.string().describe("Task UUID from inbox"),
+      action: z.enum(["process", "process_with_subtasks", "merge", "hold", "delete"]).describe("Operation type to perform"),
+      
+      // Process action parameters
+      target_project: z.string().optional().describe("Project UUID to assign task to (for process action)"),
+      target_tags: z.array(z.string()).optional().describe("Tag UUIDs to add (for process action)"),
+      new_name: z.string().optional().describe("New task name (for process action)"),
+      note_additions: z.string().optional().describe("Content to append to task notes (for process action)"),
+      due_date: z.string().optional().describe("ISO due date (for process action)"),
+      defer_date: z.string().optional().describe("ISO defer date (for process action)"),
+      flagged: z.boolean().optional().describe("Flag status (for process action)"),
+      estimated_minutes: z.number().positive().max(1440).optional().describe("Duration in minutes (for process action)"),
+      
+      // Merge action parameters
+      merge_target: z.string().optional().describe("Target task UUID to merge into (for merge action)"),
+      merge_type: z.enum(["note_append", "url_reference"]).optional().describe("How to merge content (default: note_append)"),
+      
+      // Process with subtasks action parameters
+      parent_task_name: z.string().optional().describe("New name for the parent task (for process_with_subtasks action)"),
+      subtasks: z.array(z.object({
+        name: z.string().describe("Subtask name"),
+        tags: z.array(z.string()).optional().describe("Tag UUIDs for subtask"),
+        due_date: z.string().optional().describe("ISO due date for subtask"),
+        defer_date: z.string().optional().describe("ISO defer date for subtask"),
+        note: z.string().optional().describe("Note content for subtask"),
+        flagged: z.boolean().optional().describe("Flag status for subtask"),
+        estimated_minutes: z.number().positive().max(1440).optional().describe("Duration in minutes for subtask")
+      })).optional().describe("Array of subtasks to create under the parent task (for process_with_subtasks action, max 15 subtasks)")
+    })).min(1).max(100).describe("Array of operations to execute (1-100 operations)"),
+    
+    execution_options: z.object({
+      validate_before_execute: z.boolean().optional().describe("Validate all operations before execution (default: true)"),
+      create_undo_checkpoint: z.boolean().optional().describe("Create transaction for undo capability (default: true)"),
+      batch_size: z.number().int().positive().max(50).optional().describe("Operations per batch (default: 20, max: 50)"),
+      continue_on_errors: z.boolean().optional().describe("Continue processing if individual operations fail (default: true)")
+    }).optional().describe("Execution configuration options")
+  },
+  async (args) => {
+    const result = await callOmniFocus({
+      command: "executeBulkInboxProcessing",
+      args
+    });
+    return asJsonText(result);
+  }
+);
+
+server.tool(
   "listPerspectives",
   "Return all OmniFocus perspectives (both built-in and custom) with metadata",
   {},

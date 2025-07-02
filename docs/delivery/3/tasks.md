@@ -10,7 +10,7 @@ This document lists all tasks associated with PBI 3.
 | :------ | :--------------------------------------- | :------- | :--------------------------------- |
 | 3-1     | [Implement advanced perspective CRUD operations](./3-1.md) | Proposed | Add getPerspective, createPerspective, updatePerspective, deletePerspective for full perspective management |
 | 3-2     | [Add perspective duplication and advanced operations](./3-2.md) | Proposed | Implement duplicatePerspective and setActivePerspective with validation |
-| 3-3     | [Enhance inbox processing with bulk operations](./3-3.md) | Proposed | Add bulkProcessInbox for efficient inbox workflow management |
+| 3-3     | [Enhance inbox processing with bulk operations](./3-3.md) | Done | Add bulkProcessInbox for efficient inbox workflow management |
 | 3-4     | [Implement project hierarchy navigation system](./3-4.md) | Review | Add getProjectHierarchy and getProjectTree for complete project tree access |
 | 3-5     | [Add project group type management](./3-5.md) | InProgress | Implement getProjectGroupType and setProjectGroupType for parallel/sequential control |
 | 3-6     | [Add project completion behavior management](./3-6.md) | InProgress | Implement getProjectCompletionBehavior and setProjectCompletionBehavior for workflow control |

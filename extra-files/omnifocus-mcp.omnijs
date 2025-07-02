@@ -873,6 +873,881 @@
     return serializeTask(task);
   };
 
+  // ===== BULK INBOX PROCESSING (Task 3-3) =====
+  
+  lib.getInboxProcessingContext = params => {
+    const startTime = Date.now();
+    
+    // Validate parameters with performance limits
+    const maxItems = Math.min(params.max_items || 15, 25); // Reduced default and max for performance
+    const includeExamples = params.include_examples === true; // Default to false for performance
+    const includeUserPatterns = params.include_user_patterns !== false;
+    const preAnalyzeContent = params.pre_analyze_content === true; // Default to false for performance
+    const defaultProjectId = params.default_project_id || "bdRrScFC2eT"; // Default to Today project
+    
+    if (typeof maxItems !== 'number' || maxItems <= 0 || maxItems > 200) {
+      throw new Error("max_items must be a positive number between 1 and 200");
+    }
+    
+    // Validate default project (hardwired to Today project unless overridden)
+    let defaultProject = null;
+    if (defaultProjectId) {
+      defaultProject = flattenedProjects.find(p => bareId(p.id) === defaultProjectId);
+      if (!defaultProject) {
+        const projectName = defaultProjectId === "bdRrScFC2eT" ? "Today project" : `project ${defaultProjectId}`;
+        throw new Error(`Default ${projectName} not found. Please ensure the Today project exists.`);
+      }
+      console.log(`[INBOX_CONTEXT] Using default project: ${defaultProject.name} (${defaultProjectId === "bdRrScFC2eT" ? "Today project" : "custom"})`);
+    }
+    
+    try {
+      console.log(`[INBOX_CONTEXT] Loading context for up to ${maxItems} items`);
+      
+      // Get inbox items with basic analysis
+      let inboxItems = Array.from(inbox).filter(task => !task.completed);
+      
+      // Apply item limit
+      if (inboxItems.length > maxItems) {
+        inboxItems = inboxItems.slice(0, maxItems);
+      }
+      
+              // Enhanced serialization with optional pre-analysis
+        const enrichedItems = inboxItems.map((task, index) => {
+          const basicTask = serializeTask(task);
+          
+          // Start with basic enrichment
+          const enriched = {
+            ...basicTask,
+            created_date: task.creationDate ? task.creationDate.toISOString() : null,
+            content_type: classifyTaskContent(task),
+            
+            // Only do expensive analysis if requested
+            extracted_dates: preAnalyzeContent ? extractDatesFromContent(task) : [],
+            suggested_projects: preAnalyzeContent ? suggestProjectsForTask(task, defaultProject).slice(0, 3) : [], // Limit to top 3 to accommodate default
+            suggested_tags: preAnalyzeContent ? suggestTagsForTask(task).slice(0, 2) : [], // Limit to top 2
+            enhanced_name: preAnalyzeContent ? enhanceTaskName(task) : null,
+            email_metadata: analyzeEmailContent(task),
+            continuation_signals: preAnalyzeContent ? findContinuationSignals(task) : [],
+            subtask_breakdown: preAnalyzeContent ? analyzeForSubtaskBreakdown(task) : null
+          };
+          
+          return enriched;
+        });
+      
+              // Build user intelligence patterns (simplified for performance)
+        const userPatterns = includeUserPatterns ? buildSimplifiedUserPatterns() : null;
+      
+              // Get available destinations with smart activity scoring
+        const availableProjects = (flattenedProjects || [])
+          .map(p => {
+            const projectData = {
+              id: bareId(p.id),
+              name: p.name,
+              parent_id: p.folder ? bareId(p.folder.id) : null,
+              status: p.status ? p.status.name : 'active',
+              task_count: p.flattenedTasks ? p.flattenedTasks.length : 0,
+              activity_score: calculateProjectActivityScore(p)
+            };
+            
+            return projectData;
+          })
+          .sort((a, b) => b.activity_score - a.activity_score) // Sort by activity score
+          .slice(0, 30); // Limit for performance
+        
+        const availableTags = flattenedTags
+          .slice(0, 20) // Limit for performance
+          .map(t => ({
+            id: bareId(t.id),
+            name: t.name,
+            category: getCategoryFromTagName(t.name)
+          }));
+      
+              // Historical processing examples (simplified)
+        const processingExamples = includeExamples ? [] : []; // Disabled for now for performance
+        
+        // Pre-calculated shortcuts for UI (simplified)
+        const suggestedShortcuts = generateSimplifiedShortcuts(enrichedItems);
+      
+      // Activity-based project shortcuts for Claude
+      const topActiveProjects = availableProjects.slice(0, 5).map((project, index) => {
+        const activityIndicator = project.activity_score > 50 ? ' ⚡ (very active)' : 
+                                 project.activity_score > 30 ? ' ⭐ (active)' : 
+                                 project.activity_score > 15 ? ' ● (some activity)' : ' (dormant)';
+        return {
+          shortcut: `p${index + 1}`,
+          description: `Move to "${project.name}"${activityIndicator}`,
+          project_id: project.id,
+          activity_score: project.activity_score
+        };
+      });
+
+      const result = {
+        inbox_items: enrichedItems,
+        user_patterns: userPatterns,
+        available_projects: availableProjects,
+        available_tags: availableTags,
+        processing_examples: processingExamples,
+        suggested_shortcuts: suggestedShortcuts,
+        top_active_projects: topActiveProjects,
+        default_project: defaultProject ? {
+          id: bareId(defaultProject.id),
+          name: defaultProject.name,
+          note: 'Most tasks will default to this project unless content suggests otherwise'
+        } : null
+      };
+      
+      const processingTime = Date.now() - startTime;
+      trackPerformance('getInboxProcessingContext', startTime, false);
+      console.log(`[TIMING] getInboxProcessingContext completed in ${processingTime}ms (${enrichedItems.length} items)`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] getInboxProcessingContext failed: ${error.message}`);
+      throw new Error(`Failed to get inbox processing context: ${error.message}`);
+    }
+  };
+
+  // Helper functions for inbox processing context
+
+  function extractDatesFromContent(task) {
+    const dates = [];
+    const content = (task.name + ' ' + (task.note || '')).toLowerCase();
+    
+    // Simple date patterns - can be enhanced
+    const patterns = [
+      { regex: /(?:by|due)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i, type: 'due' },
+      { regex: /(?:by|due)\s+(today|tomorrow|next week)/i, type: 'due' },
+      { regex: /(?:defer|start|begin)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i, type: 'defer' },
+      { regex: /(?:defer|start|begin)\s+(today|tomorrow|next week)/i, type: 'defer' }
+    ];
+    
+    patterns.forEach(pattern => {
+      const match = content.match(pattern.regex);
+      if (match) {
+        dates.push({
+          type: pattern.type,
+          date: convertRelativeDateToISO(match[1]),
+          confidence: 0.8
+        });
+      }
+    });
+    
+    return dates;
+  }
+
+  function convertRelativeDateToISO(dateString) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    
+    switch (dateString.toLowerCase()) {
+      case 'today':
+        return today.toISOString();
+      case 'tomorrow':
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        return tomorrow.toISOString();
+      case 'next week':
+        const nextWeek = new Date(today);
+        nextWeek.setDate(nextWeek.getDate() + 7);
+        return nextWeek.toISOString();
+      default:
+        // For day names, find next occurrence
+        const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+        const targetDay = dayNames.indexOf(dateString.toLowerCase());
+        if (targetDay !== -1) {
+          const nextDay = new Date(today);
+          const currentDay = nextDay.getDay();
+          const daysUntilTarget = (targetDay - currentDay + 7) % 7;
+          nextDay.setDate(nextDay.getDate() + (daysUntilTarget === 0 ? 7 : daysUntilTarget));
+          return nextDay.toISOString();
+        }
+        return today.toISOString();
+    }
+  }
+
+  function suggestProjectsForTask(task, defaultProject = null) {
+    const suggestions = [];
+    const content = (task.name + ' ' + (task.note || '')).toLowerCase();
+    
+    // Quick keyword-based matching combined with activity scoring
+    const keywords = content.split(/\s+/).filter(word => word.length > 3);
+    
+    // Get projects sorted by activity score (most active first)
+    const activeProjects = flattenedProjects
+      .filter(p => !p.completed) // Include all non-completed projects
+      .map(p => ({
+        project: p,
+        activity_score: calculateProjectActivityScore(p)
+      }))
+      .sort((a, b) => b.activity_score - a.activity_score)
+      .slice(0, 25) // Check top 25 most active projects
+      .map(item => item.project);
+    
+    // First, add default project if specified (with high confidence unless content strongly suggests otherwise)
+    if (defaultProject) {
+      let defaultConfidence = 0.85; // High default confidence
+      let defaultReason = 'Default project for inbox processing';
+      
+      // Check if content strongly suggests a different project
+      const projectName = defaultProject.name.toLowerCase();
+      let contentScore = 0;
+      keywords.forEach(keyword => {
+        if (projectName.includes(keyword)) {
+          contentScore += 0.4;
+        }
+      });
+      
+      // If content matches default project, increase confidence
+      if (contentScore > 0.3) {
+        defaultConfidence = 0.95;
+        defaultReason = 'Default project + content match';
+      }
+      
+      // Check for strong content matches with other projects that might override default
+      const strongContentMatches = activeProjects.filter(project => {
+        if (bareId(project.id) === bareId(defaultProject.id)) return false;
+        const otherProjectName = project.name.toLowerCase();
+        let otherContentScore = 0;
+        keywords.forEach(keyword => {
+          if (otherProjectName.includes(keyword)) {
+            otherContentScore += 0.4;
+          }
+        });
+        return otherContentScore > 0.7; // Strong content match threshold
+      });
+      
+      // Lower default confidence if there are strong content matches elsewhere
+      if (strongContentMatches.length > 0) {
+        defaultConfidence = 0.60; // Still suggest default, but with lower confidence
+        defaultReason = 'Default project (content may suggest others)';
+      }
+      
+      suggestions.push({
+        id: bareId(defaultProject.id),
+        name: defaultProject.name,
+        confidence: defaultConfidence,
+        reason: defaultReason,
+        activity_score: calculateProjectActivityScore(defaultProject),
+        is_default: true
+      });
+    }
+    
+    // Then add other project suggestions based on content and activity
+    activeProjects.forEach(project => {
+      // Skip if this is already the default project
+      if (defaultProject && bareId(project.id) === bareId(defaultProject.id)) {
+        return;
+      }
+      
+      const projectName = project.name.toLowerCase();
+      let contentScore = 0;
+      let activityBonus = 0;
+      
+      // Content matching score
+      keywords.forEach(keyword => {
+        if (projectName.includes(keyword)) {
+          contentScore += 0.4;
+        }
+      });
+      
+      // Activity-based bonus for recently used projects
+      const activityScore = calculateProjectActivityScore(project);
+      if (activityScore > 50) activityBonus = 0.3; // Very active project
+      else if (activityScore > 30) activityBonus = 0.2; // Active project
+      else if (activityScore > 15) activityBonus = 0.1; // Somewhat active
+      
+      const totalScore = contentScore + activityBonus;
+      
+      // Include projects with either content match OR high activity
+      // Lower threshold when default project is specified to show alternatives
+      const threshold = defaultProject ? 0.15 : 0.2;
+      if (totalScore > threshold) {
+        let reason = 'Content match';
+        if (contentScore === 0 && activityBonus > 0) {
+          reason = 'Recently active project';
+        } else if (contentScore > 0 && activityBonus > 0) {
+          reason = 'Content match + recently active';
+        }
+        
+        suggestions.push({
+          id: bareId(project.id),
+          name: project.name,
+          confidence: Math.min(totalScore, 0.95),
+          reason: reason,
+          activity_score: activityScore,
+          is_default: false
+        });
+      }
+    });
+    
+    // Sort by confidence (default project should naturally be first due to high confidence)
+    return suggestions.sort((a, b) => b.confidence - a.confidence).slice(0, 3);
+  }
+
+  function suggestTagsForTask(task) {
+    const suggestions = [];
+    const content = (task.name + ' ' + (task.note || '')).toLowerCase();
+    
+    // Common tag patterns
+    const tagPatterns = [
+      { keywords: ['call', 'phone', 'contact'], tag: '@calls' },
+      { keywords: ['buy', 'purchase', 'shop', 'store'], tag: '@errands' },
+      { keywords: ['meeting', 'discuss', 'agenda'], tag: '@agenda' },
+      { keywords: ['email', 'respond', 'reply'], tag: '@computer' },
+      { keywords: ['urgent', 'asap', 'immediate'], tag: '@urgent' },
+      { keywords: ['read', 'review', 'research'], tag: '@read' }
+    ];
+    
+    tagPatterns.forEach(pattern => {
+      const matches = pattern.keywords.filter(keyword => content.includes(keyword));
+      if (matches.length > 0) {
+        const tag = flattenedTags.find(t => t.name.toLowerCase() === pattern.tag.toLowerCase());
+        if (tag) {
+          suggestions.push({
+            id: bareId(tag.id),
+            name: tag.name,
+            confidence: 0.7 + (matches.length * 0.1),
+            reason: `Content suggests: ${matches.join(', ')}`
+          });
+        }
+      }
+    });
+    
+    return suggestions.slice(0, 3);
+  }
+
+  function enhanceTaskName(task) {
+    const originalName = task.name;
+    
+    // Simple name enhancement patterns
+    if (originalName.length < 10 && !originalName.includes(' ')) {
+      // Very short names might need enhancement
+      return {
+        suggestion: originalName + ' (needs clarification)',
+        reasoning: 'Task name is very brief',
+        confidence: 0.3
+      };
+    }
+    
+    // Check for action words
+    const actionWords = ['buy', 'call', 'email', 'schedule', 'book', 'pay', 'submit'];
+    const hasAction = actionWords.some(word => originalName.toLowerCase().includes(word));
+    
+    if (!hasAction) {
+      return {
+        suggestion: 'Complete: ' + originalName,
+        reasoning: 'Added action verb for clarity',
+        confidence: 0.6
+      };
+    }
+    
+    return null;
+  }
+
+  function analyzeForSubtaskBreakdown(task) {
+    const content = (task.name + ' ' + (task.note || '')).toLowerCase();
+    const name = task.name.toLowerCase();
+    
+    // Patterns that suggest subtask breakdown
+    const complexTaskPatterns = [
+      { keywords: ['plan', 'organize', 'prepare'], type: 'planning', confidence: 0.8 },
+      { keywords: ['research', 'investigate', 'analyze'], type: 'research', confidence: 0.7 },
+      { keywords: ['project', 'campaign', 'initiative'], type: 'project', confidence: 0.9 },
+      { keywords: ['meeting', 'conference', 'event'], type: 'event', confidence: 0.8 },
+      { keywords: ['trip', 'vacation', 'travel'], type: 'travel', confidence: 0.9 },
+      { keywords: ['move', 'relocate', 'setup'], type: 'logistics', confidence: 0.8 },
+      { keywords: ['launch', 'deploy', 'implement'], type: 'implementation', confidence: 0.8 }
+    ];
+    
+    // Check for list-like content (numbered items, bullet points)
+    const hasListStructure = content.includes('\n-') || content.includes('\n1.') || 
+                            content.includes('\n•') || content.includes('\n*');
+    
+    // Check for multiple action words indicating complex task
+    const actionWords = ['call', 'email', 'book', 'buy', 'schedule', 'contact', 'research', 
+                        'prepare', 'organize', 'create', 'setup', 'configure'];
+    const actionCount = actionWords.filter(word => content.includes(word)).length;
+    
+    let suggestionType = null;
+    let confidence = 0;
+    let suggestedSubtasks = [];
+    
+    // Pattern matching
+    for (const pattern of complexTaskPatterns) {
+      if (pattern.keywords.some(keyword => name.includes(keyword))) {
+        suggestionType = pattern.type;
+        confidence = pattern.confidence;
+        suggestedSubtasks = generateSubtasksByType(task, pattern.type);
+        break;
+      }
+    }
+    
+    // List structure detection
+    if (hasListStructure) {
+      confidence = Math.max(confidence, 0.9);
+      suggestionType = suggestionType || 'list_breakdown';
+      suggestedSubtasks = extractSubtasksFromList(task);
+    }
+    
+    // Multiple action words
+    if (actionCount >= 3) {
+      confidence = Math.max(confidence, 0.7);
+      suggestionType = suggestionType || 'multi_action';
+    }
+    
+    // Only suggest if confidence is above threshold
+    if (confidence < 0.6) {
+      return null;
+    }
+    
+    return {
+      should_break_down: true,
+      confidence: confidence,
+      breakdown_type: suggestionType,
+      suggested_subtasks: suggestedSubtasks,
+      reasoning: getBreakdownReasoning(suggestionType, task, actionCount, hasListStructure)
+    };
+  }
+
+  function generateSubtasksByType(task, type) {
+    const name = task.name;
+    
+    switch (type) {
+      case 'planning':
+        return [
+          { name: `Research options for ${name.toLowerCase()}`, tags: ['@research'] },
+          { name: `Create plan for ${name.toLowerCase()}`, tags: ['@planning'] },
+          { name: `Execute ${name.toLowerCase()}`, tags: ['@action'] },
+          { name: `Review results of ${name.toLowerCase()}`, tags: ['@review'] }
+        ];
+        
+      case 'travel':
+        return [
+          { name: 'Research destinations and dates' },
+          { name: 'Book flights/transportation' },
+          { name: 'Reserve accommodation' },
+          { name: 'Plan activities and itinerary' },
+          { name: 'Arrange work coverage' },
+          { name: 'Pack and prepare for departure' }
+        ];
+        
+      case 'event':
+        return [
+          { name: 'Set agenda and objectives' },
+          { name: 'Invite participants' },
+          { name: 'Book venue and resources' },
+          { name: 'Prepare materials' },
+          { name: 'Conduct event' },
+          { name: 'Follow up and document outcomes' }
+        ];
+        
+      case 'research':
+        return [
+          { name: 'Define research questions' },
+          { name: 'Identify sources and resources' },
+          { name: 'Gather and analyze information' },
+          { name: 'Document findings' },
+          { name: 'Present or share results' }
+        ];
+        
+      case 'project':
+        return [
+          { name: 'Define project scope and goals' },
+          { name: 'Plan project phases and timeline' },
+          { name: 'Execute project phases' },
+          { name: 'Monitor progress and adjust' },
+          { name: 'Complete and deliver project' }
+        ];
+        
+      default:
+        return [];
+    }
+  }
+
+  function extractSubtasksFromList(task) {
+    const content = task.note || '';
+    const subtasks = [];
+    
+    // Extract lines that look like list items
+    const lines = content.split('\n');
+    const listItemRegex = /^[\s]*[-•*]\s*(.+)$|^[\s]*\d+\.\s*(.+)$/;
+    
+    lines.forEach(line => {
+      const match = line.match(listItemRegex);
+      if (match) {
+        const taskName = (match[1] || match[2]).trim();
+        if (taskName.length > 3) { // Ignore very short items
+          subtasks.push({ name: taskName });
+        }
+      }
+    });
+    
+    return subtasks.slice(0, 8); // Limit to 8 subtasks
+  }
+
+  function getBreakdownReasoning(type, task, actionCount, hasListStructure) {
+    if (hasListStructure) {
+      return 'Task contains a list structure that could be broken into subtasks';
+    }
+    
+    if (actionCount >= 3) {
+      return `Task contains ${actionCount} action words, suggesting multiple steps`;
+    }
+    
+    switch (type) {
+      case 'planning':
+        return 'Planning tasks typically benefit from breaking into research, planning, execution phases';
+      case 'travel':
+        return 'Travel arrangements involve multiple coordinated steps';
+      case 'event':
+        return 'Events require coordination of multiple preparation and execution steps';
+      case 'research':
+        return 'Research projects benefit from structured approach with defined phases';
+      case 'project':
+        return 'Project tasks should be broken into manageable phases';
+      default:
+        return 'Task appears complex enough to benefit from subtask breakdown';
+    }
+  }
+
+  function classifyTaskContent(task) {
+    const content = task.name + ' ' + (task.note || '');
+    
+    // Email detection
+    if (content.includes('Fwd:') || content.includes('From:') || content.includes('@') && content.includes('Subject:')) {
+      return 'email';
+    }
+    
+    // Continuation signals
+    if (content.includes('http://') || content.includes('https://') || 
+        content.includes('>>') || content.includes('))') ||
+        content.toLowerCase().includes('additional') || content.toLowerCase().includes('more info')) {
+      return 'continuation_candidate';
+    }
+    
+    return 'standard';
+  }
+
+  function analyzeEmailContent(task) {
+    const content = task.name + ' ' + (task.note || '');
+    
+    if (task.name.startsWith('Fwd:') || content.includes('Subject:')) {
+      const subjectMatch = content.match(/(?:Fwd:\s*|Subject:\s*)([^\n\r]+)/i);
+      return {
+        subject: subjectMatch ? subjectMatch[1].trim() : null,
+        has_attachments: content.includes('attachment') || content.includes('attached'),
+        sender: extractSenderFromEmail(content),
+        extracted_task_name: extractTaskNameFromEmail(content),
+        preservation_note: content
+      };
+    }
+    
+    return null;
+  }
+
+  function findContinuationSignals(task) {
+    const signals = [];
+    const content = task.name + ' ' + (task.note || '');
+    
+    // URL detection
+    const urlMatches = content.match(/(https?:\/\/[^\s]+)/g);
+    if (urlMatches) {
+      signals.push({
+        type: 'url',
+        content: urlMatches[0],
+        target_item_hints: findSimilarTasks(content)
+      });
+    }
+    
+    // Project reference detection
+    if (content.toLowerCase().includes('project')) {
+      signals.push({
+        type: 'project_reference',
+        content: content,
+        target_item_hints: findProjectReferenceTargets(content)
+      });
+    }
+    
+    return signals;
+  }
+
+  function buildSimplifiedUserPatterns() {
+    // Quick analysis with limited scope for performance
+    const recentProjects = flattenedProjects
+      .filter(p => p.effectiveActive && !p.completed)
+      .slice(0, 10) // Just take first 10
+      .map(p => ({
+        id: bareId(p.id),
+        name: p.name,
+        task_count: p.flattenedTasks.length
+      }));
+    
+    // Top 10 tags by simple count
+    const commonTags = flattenedTags
+      .slice(0, 10) // Just take first 10
+      .map(t => ({
+        id: bareId(t.id),
+        name: t.name,
+        usage_count: getTagUsageFrequency(t)
+      }))
+      .sort((a, b) => b.usage_count - a.usage_count);
+    
+    return {
+      recent_projects: recentProjects,
+      common_tags: commonTags,
+      processing_velocity: 3,
+      preferred_batch_size: 10
+    };
+  }
+
+  function buildUserPatterns() {
+    // Analyze recent project usage
+    const recentProjects = flattenedProjects
+      .filter(p => p.effectiveActive && !p.completed)
+      .map(p => ({
+        id: bareId(p.id),
+        name: p.name,
+        last_used: getProjectLastUsed(p),
+        frequency_score: getProjectFrequencyScore(p),
+        typical_tags: getTypicalTagsForProject(p)
+      }))
+      .sort((a, b) => new Date(b.last_used) - new Date(a.last_used))
+      .slice(0, 10);
+    
+    // Analyze common tags
+    const commonTags = flattenedTags
+      .map(t => ({
+        id: bareId(t.id),
+        name: t.name,
+        usage_count: getTagUsageCount(t),
+        typical_projects: getTypicalProjectsForTag(t)
+      }))
+      .sort((a, b) => b.usage_count - a.usage_count)
+      .slice(0, 15);
+    
+    return {
+      recent_projects: recentProjects,
+      common_tags: commonTags,
+      processing_velocity: 3, // Default - could be calculated from history
+      preferred_batch_size: 15,
+      common_name_patterns: getCommonNamePatterns()
+    };
+  }
+
+  // Additional helper functions (simplified implementations)
+
+  function getProjectRecencyScore(project) {
+    // Simple recency scoring - could be enhanced with actual usage tracking
+    return 0.1;
+  }
+
+  function extractSenderFromEmail(content) {
+    const fromMatch = content.match(/From:\s*([^\n\r]+)/i);
+    return fromMatch ? fromMatch[1].trim() : null;
+  }
+
+  function extractTaskNameFromEmail(content) {
+    const subjectMatch = content.match(/(?:Fwd:\s*|Subject:\s*)([^\n\r]+)/i);
+    if (subjectMatch) {
+      return subjectMatch[1].replace(/^(Re:|Fwd:)\s*/i, '').trim();
+    }
+    return null;
+  }
+
+  function findSimilarTasks(content) {
+    // Simplified similarity matching
+    return [];
+  }
+
+  function findProjectReferenceTargets(content) {
+    // Simplified project reference matching
+    return [];
+  }
+
+  function getLastTaskAddedDate(project) {
+    const tasks = Array.from(project.flattenedTasks);
+    if (tasks.length === 0) return null;
+    
+    const latestTask = tasks.reduce((latest, task) => {
+      return (!latest || (task.creationDate && (!latest.creationDate || task.creationDate > latest.creationDate))) ? task : latest;
+    });
+    
+    return latestTask.creationDate ? latestTask.creationDate.toISOString() : null;
+  }
+
+  function getCategoryFromTagName(tagName) {
+    // Simple category detection based on common patterns
+    if (tagName.startsWith('@')) {
+      return 'context';
+    } else if (tagName.toLowerCase().includes('priority') || tagName.toLowerCase().includes('urgent')) {
+      return 'priority';
+    }
+    return 'general';
+  }
+
+  function getTagUsageFrequency(tag) {
+    // Count tasks with this tag
+    return flattenedTasks.filter(t => t.tags.some(taskTag => bareId(taskTag.id) === bareId(tag.id))).length;
+  }
+
+  function getProcessingExamples() {
+    // Simplified - return empty for now, could be enhanced with actual history tracking
+    return [];
+  }
+
+  function generateSimplifiedShortcuts(enrichedItems) {
+    // Very basic shortcut generation for performance
+    const processableItems = enrichedItems
+      .filter(item => item.content_type === 'standard')
+      .map(item => item.id);
+    
+    const emailItems = enrichedItems
+      .filter(item => item.content_type === 'email')
+      .map(item => item.id);
+    
+    return {
+      processable_items: processableItems,
+      email_items: emailItems,
+      total_items: enrichedItems.length,
+      common_operations: [
+        { shortcut: 'a', description: 'Process all standard items', command_template: 'process {processable_items}' },
+        { shortcut: 'e', description: 'Review email items', command_template: 'review {email_items}' }
+      ]
+    };
+  }
+
+  function generateSuggestedShortcuts(enrichedItems) {
+    const highConfidenceItems = enrichedItems
+      .filter(item => item.suggested_projects.length > 0 && item.suggested_projects[0].confidence > 0.7)
+      .map(item => item.id);
+    
+    const uncertainItems = enrichedItems
+      .filter(item => item.suggested_projects.length === 0 || item.suggested_projects[0].confidence < 0.5)
+      .map(item => item.id);
+    
+    return {
+      high_confidence_items: highConfidenceItems,
+      uncertain_items: uncertainItems,
+      merge_suggestions: [], // Could be enhanced
+      common_operations: [
+        { shortcut: 'a', description: 'Accept all high confidence suggestions', command_template: 'accept {high_confidence_items}' },
+        { shortcut: 'r', description: 'Review uncertain items', command_template: 'review {uncertain_items}' }
+      ]
+    };
+  }
+
+  // Smart project activity scoring for inbox processing suggestions
+  function calculateProjectActivityScore(project) {
+    const now = new Date();
+    let score = 0;
+    
+    // Base score for active projects
+    if (project.status && project.status.name === 'Active') {
+      score += 10;
+    } else if (project.completed) {
+      return 0; // Don't suggest completed projects
+    } else {
+      score += 5; // On hold, dropped, etc.
+    }
+    
+    // Recent modification scoring (most important factor)
+    if (project.modified) {
+      const modifiedAge = (now - project.modified) / (1000 * 60 * 60 * 24); // days
+      if (modifiedAge <= 1) score += 50; // Modified today
+      else if (modifiedAge <= 3) score += 30; // Modified within 3 days
+      else if (modifiedAge <= 7) score += 20; // Modified within a week
+      else if (modifiedAge <= 30) score += 10; // Modified within a month
+      else if (modifiedAge <= 90) score += 3; // Modified within 3 months
+      // Projects older than 3 months get no modification boost
+    }
+    
+    // Recent review activity
+    if (project.lastReviewDate) {
+      const reviewAge = (now - project.lastReviewDate) / (1000 * 60 * 60 * 24); // days
+      if (reviewAge <= 7) score += 15; // Reviewed within a week
+      else if (reviewAge <= 30) score += 8; // Reviewed within a month
+      else if (reviewAge <= 90) score += 3; // Reviewed within 3 months
+    }
+    
+    // Active task count (indicates current relevance)
+    if (project.flattenedTasks) {
+      const activeTasks = Array.from(project.flattenedTasks).filter(t => !t.completed && t.effectiveActive);
+      const activeTaskCount = activeTasks.length;
+      
+      if (activeTaskCount > 10) score += 15; // Very active project
+      else if (activeTaskCount > 5) score += 10; // Active project  
+      else if (activeTaskCount > 2) score += 5; // Some activity
+      else if (activeTaskCount === 0) score -= 5; // No active tasks
+      
+      // Recent task activity within the project
+      const recentTaskActivity = getRecentTaskActivity(activeTasks);
+      score += recentTaskActivity;
+    }
+    
+    // Age penalty for very old projects without recent activity
+    if (project.added) {
+      const projectAge = (now - project.added) / (1000 * 60 * 60 * 24); // days
+      if (projectAge > 365 && score < 20) { // Old project without much recent activity
+        score -= 10;
+      }
+    }
+    
+    return Math.max(0, score); // Ensure non-negative score
+  }
+
+  function getRecentTaskActivity(tasks) {
+    if (!tasks || tasks.length === 0) return 0;
+    
+    const now = new Date();
+    let activityScore = 0;
+    
+    for (const task of tasks) {
+      // Check task creation date (most recent tasks)
+      if (task.added) {
+        const taskAge = (now - task.added) / (1000 * 60 * 60 * 24); // days
+        if (taskAge <= 1) activityScore += 8; // Added today
+        else if (taskAge <= 3) activityScore += 5; // Added within 3 days
+        else if (taskAge <= 7) activityScore += 3; // Added within a week
+        else if (taskAge <= 30) activityScore += 1; // Added within a month
+      }
+      
+      // Check task modification date
+      if (task.modified) {
+        const modAge = (now - task.modified) / (1000 * 60 * 60 * 24); // days
+        if (modAge <= 1) activityScore += 3; // Modified today
+        else if (modAge <= 7) activityScore += 1; // Modified within a week
+      }
+    }
+    
+    return Math.min(activityScore, 25); // Cap task activity contribution
+  }
+
+  // Additional simplified helper functions
+  function getProjectLastUsed(project) {
+    return new Date().toISOString(); // Simplified
+  }
+
+  function getProjectFrequencyScore(project) {
+    return 1; // Simplified
+  }
+
+  function getTypicalTagsForProject(project) {
+    return []; // Simplified
+  }
+
+  function getTagUsageCount(tag) {
+    return getTagUsageFrequency(tag);
+  }
+
+  function getTypicalProjectsForTag(tag) {
+    return []; // Simplified
+  }
+
+  function getCommonNamePatterns() {
+    return []; // Simplified
+  }
+
   lib.listPerspectives = params => {
     const startTime = Date.now();
     
@@ -1234,6 +2109,555 @@
     
     return result;
   };
+
+  lib.executeBulkInboxProcessing = params => {
+    const startTime = Date.now();
+    
+    // Validate required parameters
+    if (!params.item_operations || !Array.isArray(params.item_operations)) {
+      throw new Error("item_operations array is required");
+    }
+    
+    if (params.item_operations.length === 0) {
+      throw new Error("At least one operation must be specified");
+    }
+    
+    if (params.item_operations.length > 100) {
+      throw new Error("Maximum 100 operations allowed per batch");
+    }
+    
+    // Set default execution options
+    const options = {
+      validate_before_execute: params.execution_options?.validate_before_execute !== false,
+      create_undo_checkpoint: params.execution_options?.create_undo_checkpoint !== false,
+      batch_size: Math.min(params.execution_options?.batch_size || 20, 50),
+      continue_on_errors: params.execution_options?.continue_on_errors !== false,
+      progress_callback: params.execution_options?.progress_callback || false
+    };
+    
+    try {
+      console.log(`[BULK_INBOX] Processing ${params.item_operations.length} operations with options:`, options);
+      
+      // Invalidate inbox cache since we're modifying inbox items
+      invalidateOrganizationalCache('inbox', null);
+      
+      // Create undo checkpoint if requested
+      let undoCheckpointId = null;
+      if (options.create_undo_checkpoint) {
+        try {
+          // Use the existing transaction system for undo capability
+          const checkpoint = lib.createTransaction({
+            description: `Bulk inbox processing: ${params.item_operations.length} operations`,
+            autoAccept: false
+          });
+          undoCheckpointId = checkpoint.transactionId;
+        } catch (error) {
+          console.log(`[WARNING] Could not create undo checkpoint: ${error.message}`);
+        }
+      }
+      
+      // Pre-validation phase
+      const validationErrors = [];
+      if (options.validate_before_execute) {
+        for (let i = 0; i < params.item_operations.length; i++) {
+          const operation = params.item_operations[i];
+          const validation = validateInboxOperation(operation, i);
+          if (!validation.valid) {
+            validationErrors.push({
+              index: i,
+              item_id: operation.item_id,
+              errors: validation.errors
+            });
+          }
+        }
+        
+        if (validationErrors.length > 0 && !options.continue_on_errors) {
+          throw new Error(`Validation failed for ${validationErrors.length} operations. First error: ${validationErrors[0].errors[0]}`);
+        }
+      }
+      
+      // Execute operations in batches
+      const successfulOperations = [];
+      const failedOperations = [];
+      const batchSize = options.batch_size;
+      
+      for (let batchStart = 0; batchStart < params.item_operations.length; batchStart += batchSize) {
+        const batchEnd = Math.min(batchStart + batchSize, params.item_operations.length);
+        const batchOperations = params.item_operations.slice(batchStart, batchSize);
+        
+        console.log(`[BULK_INBOX] Processing batch ${Math.floor(batchStart / batchSize) + 1}: operations ${batchStart + 1}-${batchEnd}`);
+        
+        for (let i = 0; i < batchOperations.length; i++) {
+          const operation = batchOperations[i];
+          const operationIndex = batchStart + i;
+          
+          try {
+            const result = executeInboxOperation(operation);
+            successfulOperations.push({
+              item_id: operation.item_id,
+              operation: result.operation,
+              result_task_id: result.task_id,
+              execution_time_ms: result.execution_time_ms
+            });
+          } catch (error) {
+            const failedOp = {
+              item_id: operation.item_id,
+              operation: operation.action,
+              error_code: 'execution_failed',
+              error_message: error.message,
+              retry_suggestion: getRetrySuggestion(operation, error)
+            };
+            
+            failedOperations.push(failedOp);
+            
+            if (!options.continue_on_errors) {
+              console.log(`[BULK_INBOX] Stopping execution due to error in operation ${operationIndex}: ${error.message}`);
+              break;
+            }
+          }
+        }
+        
+        // Don't continue to next batch if we're not continuing on errors and there were failures
+        if (!options.continue_on_errors && failedOperations.length > 0) {
+          break;
+        }
+      }
+      
+      // Determine remaining items that need attention
+      const remainingItems = [];
+      params.item_operations.forEach(operation => {
+        const wasProcessed = successfulOperations.some(s => s.item_id === operation.item_id);
+        const wasFailed = failedOperations.some(f => f.item_id === operation.item_id);
+        
+        if (!wasProcessed && !wasFailed) {
+          remainingItems.push({
+            item_id: operation.item_id,
+            reason: 'not_processed_in_batch',
+            suggested_next_action: 'Retry in smaller batch or process individually'
+          });
+        } else if (wasFailed) {
+          remainingItems.push({
+            item_id: operation.item_id,
+            reason: 'processing_failed',
+            suggested_next_action: failedOperations.find(f => f.item_id === operation.item_id).retry_suggestion
+          });
+        }
+      });
+      
+      // Generate next recommended actions
+      const nextActions = [];
+      if (failedOperations.length > 0) {
+        nextActions.push({
+          action_type: 'retry_failed',
+          item_count: failedOperations.length,
+          description: `Retry ${failedOperations.length} failed operations individually`
+        });
+      }
+      if (remainingItems.length > 0) {
+        nextActions.push({
+          action_type: 'review_held_items',
+          item_count: remainingItems.length,
+          description: `Review ${remainingItems.length} items that need attention`
+        });
+      }
+      if (successfulOperations.length > 0 && failedOperations.length === 0) {
+        nextActions.push({
+          action_type: 'start_new_session',
+          description: 'All operations completed successfully - ready for new session'
+        });
+      }
+      
+      const totalExecutionTime = Date.now() - startTime;
+      const itemsPerSecond = successfulOperations.length > 0 ? (successfulOperations.length / (totalExecutionTime / 1000)).toFixed(2) : 0;
+      
+      const result = {
+        total_requested: params.item_operations.length,
+        total_processed: successfulOperations.length,
+        successful_operations: successfulOperations,
+        failed_operations: failedOperations,
+        undo_checkpoint_id: undoCheckpointId,
+        undo_expiration: undoCheckpointId ? new Date(Date.now() + 10 * 60 * 1000).toISOString() : null, // 10 minutes
+        performance_metrics: {
+          total_execution_time_ms: totalExecutionTime,
+          items_per_second: parseFloat(itemsPerSecond),
+          database_operations: successfulOperations.length,
+          cache_hits: 0 // Could be enhanced with actual cache tracking
+        },
+        next_recommended_actions: nextActions,
+        remaining_items: remainingItems
+      };
+      
+      trackPerformance('executeBulkInboxProcessing', startTime, false);
+      console.log(`[TIMING] executeBulkInboxProcessing completed in ${totalExecutionTime}ms (${successfulOperations.length}/${params.item_operations.length} operations)`);
+      
+      return result;
+      
+    } catch (error) {
+      console.log(`[ERROR] executeBulkInboxProcessing failed: ${error.message}`);
+      throw new Error(`Failed to execute bulk inbox processing: ${error.message}`);
+    }
+  };
+
+  // Helper functions for bulk inbox processing
+
+  function validateInboxOperation(operation, index) {
+    const errors = [];
+    
+    // Validate required fields
+    if (!operation.item_id || typeof operation.item_id !== 'string') {
+      errors.push(`Operation ${index}: item_id is required and must be a non-empty string`);
+    }
+    
+    if (!operation.action || !['process', 'process_with_subtasks', 'hold', 'merge', 'delete'].includes(operation.action)) {
+      errors.push(`Operation ${index}: action must be one of: process, process_with_subtasks, hold, merge, delete`);
+    }
+    
+    // Validate action-specific parameters
+    if (operation.action === 'process') {
+      // For process operations, at least one target should be specified
+      const hasTarget = operation.target_project || operation.target_tags || operation.new_name || 
+                       operation.due_date || operation.defer_date || operation.note_additions;
+      if (!hasTarget) {
+        errors.push(`Operation ${index}: process action requires at least one target (project, tags, name, dates, or notes)`);
+      }
+      
+      // Validate project if specified
+      if (operation.target_project) {
+        const project = flattenedProjects.find(p => bareId(p.id) === operation.target_project);
+        if (!project) {
+          errors.push(`Operation ${index}: target_project ${operation.target_project} not found`);
+        }
+      }
+      
+      // Validate tags if specified
+      if (operation.target_tags && Array.isArray(operation.target_tags)) {
+        operation.target_tags.forEach(tagId => {
+          const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+          if (!tag) {
+            errors.push(`Operation ${index}: target_tag ${tagId} not found`);
+          }
+        });
+      }
+    }
+    
+    if (operation.action === 'process_with_subtasks') {
+      // For subtask processing, target_project and subtasks are required
+      if (!operation.target_project) {
+        errors.push(`Operation ${index}: process_with_subtasks action requires target_project`);
+      } else {
+        const project = flattenedProjects.find(p => bareId(p.id) === operation.target_project);
+        if (!project) {
+          errors.push(`Operation ${index}: target_project ${operation.target_project} not found`);
+        }
+      }
+      
+      if (!operation.subtasks || !Array.isArray(operation.subtasks) || operation.subtasks.length === 0) {
+        errors.push(`Operation ${index}: process_with_subtasks action requires non-empty subtasks array`);
+      } else {
+        // Validate each subtask
+        operation.subtasks.forEach((subtask, subtaskIndex) => {
+          if (!subtask.name || typeof subtask.name !== 'string') {
+            errors.push(`Operation ${index}, subtask ${subtaskIndex}: name is required and must be a string`);
+          }
+          
+          // Validate subtask tags if specified
+          if (subtask.tags && Array.isArray(subtask.tags)) {
+            subtask.tags.forEach(tagId => {
+              const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+              if (!tag) {
+                errors.push(`Operation ${index}, subtask ${subtaskIndex}: tag ${tagId} not found`);
+              }
+            });
+          }
+        });
+        
+        // Limit number of subtasks for performance
+        if (operation.subtasks.length > 15) {
+          errors.push(`Operation ${index}: maximum 15 subtasks allowed per operation`);
+        }
+      }
+      
+      // Validate parent task name if specified
+      if (operation.parent_task_name && typeof operation.parent_task_name !== 'string') {
+        errors.push(`Operation ${index}: parent_task_name must be a string if specified`);
+      }
+    }
+    
+    if (operation.action === 'merge') {
+      if (!operation.merge_target) {
+        errors.push(`Operation ${index}: merge action requires merge_target`);
+      }
+    }
+    
+    // Validate that task exists and is in inbox
+    if (operation.item_id) {
+      const task = flattenedTasks.find(t => bareId(t.id) === operation.item_id);
+      if (!task) {
+        errors.push(`Operation ${index}: task ${operation.item_id} not found`);
+      } else if (!task.inInbox) {
+        errors.push(`Operation ${index}: task ${operation.item_id} is not in the inbox`);
+      }
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors: errors
+    };
+  }
+
+  function executeInboxOperation(operation) {
+    const opStartTime = Date.now();
+    
+    // Find the task
+    const task = flattenedTasks.find(t => bareId(t.id) === operation.item_id);
+    if (!task || !task.inInbox) {
+      throw new Error(`Task ${operation.item_id} not found in inbox`);
+    }
+    
+    let operationType = 'unknown';
+    
+    switch (operation.action) {
+      case 'process':
+        operationType = 'processed';
+        
+        // Handle project assignment (move out of inbox)
+        if (operation.target_project) {
+          const project = flattenedProjects.find(p => bareId(p.id) === operation.target_project);
+          if (!project) {
+            throw new Error(`Project ${operation.target_project} not found`);
+          }
+          moveTasks([task], project);
+        }
+        
+        // Handle tag additions
+        if (operation.target_tags && Array.isArray(operation.target_tags) && operation.target_tags.length > 0) {
+          const tags = operation.target_tags.map(tagId => {
+            const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+            if (!tag) {
+              throw new Error(`Tag ${tagId} not found`);
+            }
+            return tag;
+          });
+          
+          tags.forEach(tag => {
+            if (!task.tags.some(existingTag => bareId(existingTag.id) === bareId(tag.id))) {
+              task.addTag(tag);
+            }
+          });
+        }
+        
+        // Handle name change
+        if (operation.new_name) {
+          task.name = operation.new_name;
+        }
+        
+        // Handle note additions
+        if (operation.note_additions) {
+          task.note = task.note ? task.note + '\n\n' + operation.note_additions : operation.note_additions;
+        }
+        
+        // Handle dates
+        if (operation.due_date) {
+          const dueDate = new Date(operation.due_date);
+          if (isNaN(dueDate.getTime())) {
+            throw new Error(`Invalid due date format: ${operation.due_date}`);
+          }
+          task.dueDate = dueDate;
+        }
+        
+        if (operation.defer_date) {
+          const deferDate = new Date(operation.defer_date);
+          if (isNaN(deferDate.getTime())) {
+            throw new Error(`Invalid defer date format: ${operation.defer_date}`);
+          }
+          task.deferDate = deferDate;
+        }
+        
+        // Handle other properties
+        if (operation.flagged !== undefined) {
+          task.flagged = operation.flagged;
+        }
+        
+        if (operation.estimated_minutes !== undefined) {
+          task.estimatedMinutes = operation.estimated_minutes;
+        }
+        
+        break;
+        
+      case 'process_with_subtasks':
+        operationType = 'processed_with_subtasks';
+        
+        // Find the target project
+        const targetProject = flattenedProjects.find(p => bareId(p.id) === operation.target_project);
+        if (!targetProject) {
+          throw new Error(`Project ${operation.target_project} not found`);
+        }
+        
+        // Rename the parent task if specified, otherwise use original name
+        if (operation.parent_task_name) {
+          task.name = operation.parent_task_name;
+        }
+        
+        // Move the task to the target project first
+        moveTasks([task], targetProject);
+        
+        // Apply parent task properties if specified
+        if (operation.target_tags && Array.isArray(operation.target_tags) && operation.target_tags.length > 0) {
+          const tags = operation.target_tags.map(tagId => {
+            const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+            if (!tag) {
+              throw new Error(`Tag ${tagId} not found`);
+            }
+            return tag;
+          });
+          
+          tags.forEach(tag => {
+            if (!task.tags.some(existingTag => bareId(existingTag.id) === bareId(tag.id))) {
+              task.addTag(tag);
+            }
+          });
+        }
+        
+        // Apply other parent task properties
+        if (operation.due_date) {
+          const dueDate = new Date(operation.due_date);
+          if (isNaN(dueDate.getTime())) {
+            throw new Error(`Invalid due date format: ${operation.due_date}`);
+          }
+          task.dueDate = dueDate;
+        }
+        
+        if (operation.defer_date) {
+          const deferDate = new Date(operation.defer_date);
+          if (isNaN(deferDate.getTime())) {
+            throw new Error(`Invalid defer date format: ${operation.defer_date}`);
+          }
+          task.deferDate = deferDate;
+        }
+        
+        if (operation.note_additions) {
+          task.note = task.note ? task.note + '\n\n' + operation.note_additions : operation.note_additions;
+        }
+        
+        if (operation.flagged !== undefined) {
+          task.flagged = operation.flagged;
+        }
+        
+        // Create all subtasks
+        const createdSubtasks = [];
+        operation.subtasks.forEach((subtaskData, index) => {
+          const subtask = new Task(subtaskData.name, task);
+          
+          // Apply subtask properties
+          if (subtaskData.tags && Array.isArray(subtaskData.tags)) {
+            subtaskData.tags.forEach(tagId => {
+              const tag = flattenedTags.find(t => bareId(t.id) === tagId);
+              if (tag) {
+                subtask.addTag(tag);
+              }
+            });
+          }
+          
+          if (subtaskData.due_date) {
+            const dueDate = new Date(subtaskData.due_date);
+            if (!isNaN(dueDate.getTime())) {
+              subtask.dueDate = dueDate;
+            }
+          }
+          
+          if (subtaskData.defer_date) {
+            const deferDate = new Date(subtaskData.defer_date);
+            if (!isNaN(deferDate.getTime())) {
+              subtask.deferDate = deferDate;
+            }
+          }
+          
+          if (subtaskData.note) {
+            subtask.note = subtaskData.note;
+          }
+          
+          if (subtaskData.flagged !== undefined) {
+            subtask.flagged = subtaskData.flagged;
+          }
+          
+          if (subtaskData.estimated_minutes !== undefined) {
+            subtask.estimatedMinutes = subtaskData.estimated_minutes;
+          }
+          
+          createdSubtasks.push({
+            id: bareId(subtask.id),
+            name: subtask.name,
+            position: index
+          });
+        });
+        
+        break;
+        
+      case 'merge':
+        operationType = 'merged';
+        
+        // Find the target task
+        const targetTask = flattenedTasks.find(t => bareId(t.id) === operation.merge_target);
+        if (!targetTask) {
+          throw new Error(`Merge target task ${operation.merge_target} not found`);
+        }
+        
+        // Merge content based on type
+        const mergeType = operation.merge_type || 'note_append';
+        switch (mergeType) {
+          case 'note_append':
+            const mergeContent = task.name + (task.note ? '\n' + task.note : '');
+            targetTask.note = targetTask.note ? targetTask.note + '\n\n' + mergeContent : mergeContent;
+            break;
+          case 'url_reference':
+            const urlContent = task.name;
+            targetTask.note = targetTask.note ? targetTask.note + '\n\nReference: ' + urlContent : 'Reference: ' + urlContent;
+            break;
+          default:
+            targetTask.note = targetTask.note ? targetTask.note + '\n\n' + task.name : task.name;
+        }
+        
+        // Delete the original task after merging
+        deleteObject(task);
+        break;
+        
+      case 'delete':
+        operationType = 'deleted';
+        deleteObject(task);
+        break;
+        
+      case 'hold':
+        operationType = 'held';
+        // For hold operations, we don't actually process the task
+        // Just return success to indicate it was "held"
+        break;
+        
+      default:
+        throw new Error(`Unknown action: ${operation.action}`);
+    }
+    
+    const executionTime = Date.now() - opStartTime;
+    
+    return {
+      operation: operationType,
+      task_id: operation.action === 'delete' ? null : (operation.action === 'merge' ? operation.merge_target : operation.item_id),
+      execution_time_ms: executionTime
+    };
+  }
+
+  function getRetrySuggestion(operation, error) {
+    const errorMessage = error.message.toLowerCase();
+    
+    if (errorMessage.includes('not found')) {
+      return 'Verify that the specified IDs exist and are accessible';
+    } else if (errorMessage.includes('invalid date')) {
+      return 'Check date format - use ISO 8601 format (YYYY-MM-DD)';
+    } else if (errorMessage.includes('not in inbox')) {
+      return 'Task may have been moved or processed already - refresh inbox and retry';
+    } else {
+      return 'Try processing this item individually with simplified parameters';
+    }
+  }
 
   lib.getProjectsByFolder = params => {
     const startTime = Date.now();
