@@ -11,8 +11,8 @@ class MCPHttpBridge {
         this.port = port;
     }
     startMCPServer() {
-        console.log('Starting OmniFocus MCP server...');
-        this.mcpProcess = spawn('node', ['dist/server.js'], {
+        console.log('Starting OmniFocus MCP Super-Simple server...');
+        this.mcpProcess = spawn('node', ['dist/server-simple.js'], {
             stdio: ['pipe', 'pipe', 'inherit'],
             cwd: process.cwd()
         });
