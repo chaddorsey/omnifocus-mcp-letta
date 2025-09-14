@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["server.ts", "bridge.ts", "http-bridge.ts"]
+  "include": ["server.ts", "server-simple.ts", "bridge.ts", "http-bridge.ts"]
 }
