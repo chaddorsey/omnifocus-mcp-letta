@@ -2,7 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import { callOmniFocus } from './bridge.js';
 const app = express();
-const PORT = process.env.PORT || 8124;
+const PORT = parseInt(process.env.PORT || '8124', 10);
+const HOST = process.env.HOST || 'localhost';
 // Middleware
 app.use(cors());
 app.use(express.json());
@@ -370,11 +371,11 @@ app.use((err, req, res, next) => {
     });
 });
 // Start server
-app.listen(PORT, () => {
-    console.log(`🚀 OmniFocus MCP Streamable HTTP Server running on port ${PORT}`);
-    console.log(`   Health check: http://localhost:${PORT}/health`);
-    console.log(`   Tools: http://localhost:${PORT}/tools`);
-    console.log(`   API info: http://localhost:${PORT}/`);
+app.listen(PORT, HOST, () => {
+    console.log(`🚀 OmniFocus MCP Streamable HTTP Server running on ${HOST}:${PORT}`);
+    console.log(`   Health check: http://${HOST}:${PORT}/health`);
+    console.log(`   Tools: http://${HOST}:${PORT}/tools`);
+    console.log(`   API info: http://${HOST}:${PORT}/`);
     console.log(`   Available tools: ${tools.map(t => t.name).join(', ')}`);
 });
 export default app;
