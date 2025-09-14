@@ -465,8 +465,142 @@ export class OmniFocusSimplifiedMCPServer {
           throw new Error("tool name undefined");
         }
 
-        // Execute the tool by calling OmniFocus with the tool name as command
-        const result = await callOmniFocus({ command: toolName, args });
+        // Map category-based tools to actual OmniFocus commands
+        let command: string;
+        let commandArgs: any = args;
+        
+        switch (toolName) {
+          case "taskOperations":
+            const { action, parameters = {}, filters = {} } = args;
+            switch (action) {
+              case "list": command = "listRemaining"; commandArgs = typeof filters === 'object' && filters !== null ? { ...filters } : {}; break;
+              case "get": command = "getTask"; commandArgs = parameters; break;
+              case "create": command = "createTask"; commandArgs = parameters; break;
+              case "update": command = "updateTask"; commandArgs = parameters; break;
+              case "complete": command = "completeTask"; commandArgs = parameters; break;
+              case "delete": command = "deleteTask"; commandArgs = parameters; break;
+              case "move": command = "moveTask"; commandArgs = parameters; break;
+              default: throw new Error(`Unknown task action: ${action}`);
+            }
+            break;
+          case "taskQuery":
+            command = "queryTasks";
+            commandArgs = { 
+              ...(typeof args.query === 'string' ? { search: args.query } : {}), 
+              ...(typeof args.filters === 'object' && args.filters !== null ? args.filters : {}) 
+            };
+            break;
+          case "taskHierarchy":
+            const { action: hierarchyAction, parameters: hierarchyParams = {} } = args;
+            switch (hierarchyAction) {
+              case "createSubtask": command = "createSubtask"; commandArgs = hierarchyParams; break;
+              case "flatten": command = "flattenTaskHierarchy"; commandArgs = hierarchyParams; break;
+              case "moveBranch": command = "moveTaskBranch"; commandArgs = hierarchyParams; break;
+              case "restructure": command = "restructureTaskHierarchy"; commandArgs = hierarchyParams; break;
+              default: throw new Error(`Unknown hierarchy action: ${hierarchyAction}`);
+            }
+            break;
+          case "projectOperations":
+            const { action: projectAction, parameters: projectParams = {} } = args;
+            switch (projectAction) {
+              case "list": command = "listProjects"; commandArgs = {}; break;
+              case "get": command = "getProjectById"; commandArgs = projectParams; break;
+              case "create": command = "createProject"; commandArgs = projectParams; break;
+              case "update": command = "updateProject"; commandArgs = projectParams; break;
+              case "move": command = "moveProject"; commandArgs = projectParams; break;
+              case "convertTask": command = "convertTaskToProject"; commandArgs = projectParams; break;
+              default: throw new Error(`Unknown project action: ${projectAction}`);
+            }
+            break;
+          case "projectSettings":
+            const { action: settingsAction, parameters: settingsParams = {} } = args;
+            switch (settingsAction) {
+              case "setGroupType": command = "setProjectGroupType"; commandArgs = settingsParams; break;
+              case "setCompletionBehavior": command = "setProjectCompletionBehavior"; commandArgs = settingsParams; break;
+              case "setProperties": command = "setProjectProperties"; commandArgs = settingsParams; break;
+              default: throw new Error(`Unknown settings action: ${settingsAction}`);
+            }
+            break;
+          case "folderOperations":
+            const { action: folderAction, parameters: folderParams = {} } = args;
+            switch (folderAction) {
+              case "list": command = "listFolders"; commandArgs = {}; break;
+              case "get": command = "getFolderById"; commandArgs = folderParams; break;
+              case "create": command = "createFolder"; commandArgs = folderParams; break;
+              case "delete": command = "deleteFolder"; commandArgs = folderParams; break;
+              default: throw new Error(`Unknown folder action: ${folderAction}`);
+            }
+            break;
+          case "folderNavigation":
+            const { action: navAction, parameters: navParams = {} } = args;
+            switch (navAction) {
+              case "getTree": command = "getProjectTree"; commandArgs = {}; break;
+              case "validateMove": command = "validateProjectMove"; commandArgs = navParams; break;
+              default: throw new Error(`Unknown navigation action: ${navAction}`);
+            }
+            break;
+          case "inboxOperations":
+            const { action: inboxAction, parameters: inboxParams = {} } = args;
+            switch (inboxAction) {
+              case "list": command = "listInbox"; commandArgs = {}; break;
+              case "process": command = "processInboxItem"; commandArgs = inboxParams; break;
+              case "getContext": command = "getInboxProcessingContext"; commandArgs = {}; break;
+              default: throw new Error(`Unknown inbox action: ${inboxAction}`);
+            }
+            break;
+          case "bulkInboxProcessing":
+            command = "executeBulkInboxProcessing";
+            commandArgs = args.parameters;
+            break;
+          case "perspectiveOperations":
+            const { action: perspectiveAction, parameters: perspectiveParams = {} } = args;
+            switch (perspectiveAction) {
+              case "list": command = "listPerspectives"; commandArgs = {}; break;
+              case "get": command = "getPerspective"; commandArgs = perspectiveParams; break;
+              case "switch": command = "switchToPerspective"; commandArgs = perspectiveParams; break;
+              default: throw new Error(`Unknown perspective action: ${perspectiveAction}`);
+            }
+            break;
+          case "tagOperations":
+            const { action: tagAction, parameters: tagParams = {} } = args;
+            switch (tagAction) {
+              case "list": command = "listTags"; commandArgs = {}; break;
+              case "queryTasks": command = "listTasksByTag"; commandArgs = tagParams; break;
+              default: throw new Error(`Unknown tag action: ${tagAction}`);
+            }
+            break;
+          case "validationOperations":
+            const { action: validationAction, parameters: validationParams = {} } = args;
+            switch (validationAction) {
+              case "validateTransaction": command = "validateTransaction"; commandArgs = validationParams; break;
+              case "validateMove": command = "validateProjectMove"; commandArgs = validationParams; break;
+              default: throw new Error(`Unknown validation action: ${validationAction}`);
+            }
+            break;
+          case "transactionOperations":
+            const { action: transactionAction, parameters: transactionParams = {} } = args;
+            switch (transactionAction) {
+              case "begin": command = "beginTransaction"; commandArgs = {}; break;
+              case "execute": command = "executeTransactional"; commandArgs = transactionParams; break;
+              case "accept": command = "acceptTransaction"; commandArgs = transactionParams; break;
+              case "rollback": command = "rollbackTransaction"; commandArgs = transactionParams; break;
+              case "rollbackRecent": command = "rollbackRecentTransaction"; commandArgs = {}; break;
+              case "getHistory": command = "getTransactionHistory"; commandArgs = {}; break;
+              default: throw new Error(`Unknown transaction action: ${transactionAction}`);
+            }
+            break;
+          case "taskGroupOperations":
+            const { action: groupAction, parameters: groupParams = {} } = args;
+            switch (groupAction) {
+              case "setGroupType": command = "setTaskGroupType"; commandArgs = groupParams; break;
+              default: throw new Error(`Unknown group action: ${groupAction}`);
+            }
+            break;
+          default:
+            throw new Error(`Unknown tool: ${toolName}`);
+        }
+        
+        const result = await callOmniFocus({ command, args: commandArgs });
         return asJsonText(result);
       }
     );
