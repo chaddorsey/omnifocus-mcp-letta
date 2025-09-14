@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "start": "node dist/server.js",
-    "build": "tsc"
+    "build": "tsc",
+    "start:http": "node dist/http-bridge.js",
+    "dev:http": "ts-node http-bridge.ts",
+    "test:http": "curl -X POST http://localhost:8888/mcp -H 'Content-Type: application/json' -d '{\"jsonrpc\": \"2.0\", \"method\": \"tools/list\", \"id\": 1}'"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.13.2",
