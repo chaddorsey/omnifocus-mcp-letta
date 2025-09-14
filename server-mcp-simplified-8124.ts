@@ -1,0 +1,616 @@
+import express, { Request, Response } from "express";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  Notification,
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  LoggingMessageNotification,
+  ToolListChangedNotification,
+  JSONRPCNotification,
+  JSONRPCError,
+  InitializeRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { randomUUID } from "crypto";
+import { callOmniFocus } from "./bridge.js";
+
+const SESSION_ID_HEADER_NAME = "mcp-session-id";
+const JSON_RPC = "2.0";
+
+// Helper function to format responses
+function asJsonText(body: unknown) {
+  return {
+    content: [
+      { type: "text", text: JSON.stringify(body, null, 2) }
+    ],
+  };
+}
+
+// 14 category-based tools from the simplified approach
+const tools = [
+  {
+    name: "taskOperations",
+    description: "Manage tasks - create, read, update, delete, complete, and move tasks",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "get", "create", "update", "complete", "delete", "move"],
+          description: "The task operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        },
+        filters: {
+          type: "object",
+          properties: {
+            projectId: { type: "string", description: "Filter by project UUID" },
+            tagId: { type: "string", description: "Filter by tag UUID" },
+            includeCompleted: { type: "boolean", description: "Include completed tasks" },
+            includeDropped: { type: "boolean", description: "Include dropped/inactive tasks" },
+            active: { type: "boolean", description: "Filter for active tasks" },
+            flagged: { type: "boolean", description: "Filter for flagged tasks" },
+            limit: { type: "number", exclusiveMinimum: 0, description: "Maximum number of results" }
+          },
+          additionalProperties: false,
+          description: "Optional filters for list operations"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "taskQuery",
+    description: "Query and search tasks with advanced filtering, search, and universal query capabilities",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search query to match against task names and notes" },
+        scope: { type: "string", enum: ["all", "project", "tag", "perspective"], description: "Search scope" },
+        filters: {
+          type: "object",
+          properties: {
+            dueBefore: { type: "string", description: "ISO date string for due date upper bound" },
+            dueAfter: { type: "string", description: "ISO date string for due date lower bound" },
+            deferBefore: { type: "string", description: "ISO date string for defer date upper bound" },
+            deferAfter: { type: "string", description: "ISO date string for defer date lower bound" },
+            minDuration: { type: "number", exclusiveMinimum: 0, description: "Minimum estimated duration in minutes" },
+            maxDuration: { type: "number", exclusiveMinimum: 0, description: "Maximum estimated duration in minutes" },
+            projectId: { type: "string", description: "Filter by project UUID" },
+            tagId: { type: "string", description: "Filter by tag UUID" },
+            flagged: { type: "boolean", description: "Filter for flagged tasks" },
+            fuzzy: { type: "boolean", description: "Enable fuzzy matching" },
+            limit: { type: "number", exclusiveMinimum: 0, description: "Maximum number of results" }
+          },
+          additionalProperties: false,
+          description: "Advanced filtering options"
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "taskHierarchy",
+    description: "Manage task hierarchies - create subtasks, flatten hierarchies, move branches, and restructure",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["createSubtask", "flatten", "moveBranch", "restructure"],
+          description: "The hierarchy operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "projectOperations",
+    description: "Manage projects - create, read, update, move, and convert tasks to projects",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "get", "create", "update", "move", "convertTask"],
+          description: "The project operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "projectSettings",
+    description: "Configure project settings - group types, completion behavior, and properties",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["setGroupType", "setCompletionBehavior", "setProperties"],
+          description: "The project setting operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "folderOperations",
+    description: "Manage folders - create, read, update, delete, and navigate folder structure",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "get", "create", "delete"],
+          description: "The folder operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "folderNavigation",
+    description: "Navigate and explore folder structure - get project tree and validate moves",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["getTree", "validateMove"],
+          description: "The navigation operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "inboxOperations",
+    description: "Manage inbox - list items, process individual items, and get processing context",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "process", "getContext"],
+          description: "The inbox operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "bulkInboxProcessing",
+    description: "Process multiple inbox items in bulk with batch operations",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["executeBulk"],
+          description: "The bulk processing operation to perform"
+        },
+        parameters: {
+          type: "object",
+          properties: {
+            items: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  taskId: { type: "string" },
+                  action: { type: "string", enum: ["convert", "delete", "defer"] },
+                  parameters: { type: "object", additionalProperties: true }
+                },
+                required: ["taskId", "action"]
+              }
+            }
+          },
+          required: ["items"],
+          additionalProperties: false,
+          description: "Parameters for bulk processing"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "perspectiveOperations",
+    description: "Manage perspectives - list, get details, and switch to perspectives",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "get", "switch"],
+          description: "The perspective operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "tagOperations",
+    description: "Manage tags - list tags and query tasks by tag",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "queryTasks"],
+          description: "The tag operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "validationOperations",
+    description: "Validate operations and check integrity before execution",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["validateTransaction", "validateMove"],
+          description: "The validation operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "transactionOperations",
+    description: "Manage transactions - begin, execute, accept, rollback, and get history",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["begin", "execute", "accept", "rollback", "rollbackRecent", "getHistory"],
+          description: "The transaction operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "taskGroupOperations",
+    description: "Manage task groups - set group types for tasks",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["setGroupType"],
+          description: "The task group operation to perform"
+        },
+        parameters: {
+          type: "object",
+          additionalProperties: true,
+          description: "Parameters specific to the action"
+        }
+      },
+      required: ["action"],
+      additionalProperties: false
+    }
+  }
+];
+
+export class OmniFocusSimplifiedMCPServer {
+  server: Server;
+
+  // to support multiple simultaneous connections
+  transports: { [sessionId: string]: StreamableHTTPServerTransport } = {};
+
+  constructor(server: Server) {
+    this.server = server;
+    this.setupTools();
+  }
+
+  async handleGetRequest(req: Request, res: Response) {
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    if (!sessionId || !this.transports[sessionId]) {
+      res
+        .status(400)
+        .json(
+          this.createErrorResponse("Bad Request: invalid session ID or method.")
+        );
+      return;
+    }
+
+    console.log(`Establishing SSE stream for session ${sessionId}`);
+    const transport = this.transports[sessionId];
+    await transport.handleRequest(req, res);
+    await this.streamMessages(transport);
+
+    return;
+  }
+
+  async handlePostRequest(req: Request, res: Response) {
+    const sessionId = req.headers[SESSION_ID_HEADER_NAME] as string | undefined;
+    let transport: StreamableHTTPServerTransport;
+
+    try {
+      // reuse existing transport
+      if (sessionId && this.transports[sessionId]) {
+        transport = this.transports[sessionId];
+        await transport.handleRequest(req, res, req.body);
+        return;
+      }
+
+      // create new transport
+      if (!sessionId && this.isInitializeRequest(req.body)) {
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+        });
+
+        await this.server.connect(transport);
+        await transport.handleRequest(req, res, req.body);
+
+        // session ID will only be available (if in not Stateless-Mode)
+        // after handling the first request
+        const sessionId = transport.sessionId;
+        if (sessionId) {
+          this.transports[sessionId] = transport;
+        }
+
+        return;
+      }
+
+      res
+        .status(400)
+        .json(
+          this.createErrorResponse("Bad Request: invalid session ID or method.")
+        );
+      return;
+    } catch (error) {
+      console.error("Error handling MCP request:", error);
+      res.status(500).json(this.createErrorResponse("Internal server error."));
+      return;
+    }
+  }
+
+  async cleanup() {
+    await this.server.close();
+  }
+
+  private setupTools() {
+    // Define available tools
+    const setToolSchema = () =>
+      this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+        return { tools };
+      });
+
+    setToolSchema();
+
+    // handle tool calls
+    this.server.setRequestHandler(
+      CallToolRequestSchema,
+      async (request, extra) => {
+        const args = request.params.arguments;
+        const toolName = request.params.name;
+        console.log("Received request for tool:", toolName, args);
+
+        if (!args) {
+          throw new Error("arguments undefined");
+        }
+
+        if (!toolName) {
+          throw new Error("tool name undefined");
+        }
+
+        // Execute the tool by calling OmniFocus with the tool name as command
+        const result = await callOmniFocus({ command: toolName, args });
+        return asJsonText(result);
+      }
+    );
+  }
+
+  // send message streaming message every second
+  private async streamMessages(transport: StreamableHTTPServerTransport) {
+    try {
+      // based on LoggingMessageNotificationSchema to trigger setNotificationHandler on client
+      const message: LoggingMessageNotification = {
+        method: "notifications/message",
+        params: { level: "info", data: "OmniFocus MCP Simplified Connection established" },
+      };
+
+      this.sendNotification(transport, message);
+
+      let messageCount = 0;
+
+      const interval = setInterval(async () => {
+        messageCount++;
+
+        const data = `OmniFocus MCP Simplified Message ${messageCount} at ${new Date().toISOString()}`;
+
+        const message: LoggingMessageNotification = {
+          method: "notifications/message",
+          params: { level: "info", data: data },
+        };
+
+        try {
+          this.sendNotification(transport, message);
+
+          if (messageCount === 2) {
+            clearInterval(interval);
+
+            const message: LoggingMessageNotification = {
+              method: "notifications/message",
+              params: { level: "info", data: "OmniFocus MCP Simplified Streaming complete!" },
+            };
+
+            this.sendNotification(transport, message);
+          }
+        } catch (error) {
+          console.error("Error sending message:", error);
+          clearInterval(interval);
+        }
+      }, 1000);
+    } catch (error) {
+      console.error("Error sending message:", error);
+    }
+  }
+
+  private async sendNotification(
+    transport: StreamableHTTPServerTransport,
+    notification: Notification
+  ) {
+    const rpcNotificaiton: JSONRPCNotification = {
+      ...notification,
+      jsonrpc: JSON_RPC,
+    };
+    await transport.send(rpcNotificaiton);
+  }
+
+  private createErrorResponse(message: string): JSONRPCError {
+    return {
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: message,
+      },
+      id: randomUUID(),
+    };
+  }
+
+  private isInitializeRequest(body: any): boolean {
+    const isInitial = (data: any) => {
+      const result = InitializeRequestSchema.safeParse(data);
+      return result.success;
+    };
+    if (Array.isArray(body)) {
+      return body.some((request) => isInitial(request));
+    }
+    return isInitial(body);
+  }
+}
+
+// Default port
+let PORT = 8124;
+
+// Parse command-line arguments for --port=XXXX
+for (let i = 2; i < process.argv.length; i++) {
+  const arg = process.argv[i];
+  if (arg.startsWith("--port=")) {
+    const value = parseInt(arg.split("=")[1], 10);
+    if (!isNaN(value)) {
+      PORT = value;
+    } else {
+      console.error("Invalid value for --port");
+      process.exit(1);
+    }
+  }
+}
+
+const server = new OmniFocusSimplifiedMCPServer(
+  new Server(
+    {
+      name: "omnifocus-simplified-mcp",
+      version: "1.0.0",
+    },
+    {
+      capabilities: {
+        tools: {},
+        logging: {},
+      },
+    }
+  )
+);
+
+const app = express();
+app.use(express.json());
+
+const router = express.Router();
+
+// single endpoint for the client to send messages to
+const MCP_ENDPOINT = "/mcp";
+
+router.post(MCP_ENDPOINT, async (req: Request, res: Response) => {
+  await server.handlePostRequest(req, res);
+});
+
+router.get(MCP_ENDPOINT, async (req: Request, res: Response) => {
+  await server.handleGetRequest(req, res);
+});
+
+app.use("/", router);
+
+app.listen(PORT, () => {
+  console.log(`🚀 OmniFocus MCP Simplified Streamable HTTP Server listening on port ${PORT}`);
+  console.log(`   Main endpoint: http://localhost:${PORT}/mcp`);
+  console.log(`   Network accessible: http://192.168.7.114:${PORT}/mcp`);
+  console.log(`   Available tools: ${tools.length} tools (simplified category-based)`);
+});
+
+process.on("SIGINT", async () => {
+  console.log("Shutting down server...");
+  await server.cleanup();
+  process.exit(0);
+});
