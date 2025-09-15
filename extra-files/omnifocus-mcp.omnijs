@@ -3337,6 +3337,8 @@
     const maxResults = params.maxResults || 100;
     const searchScope = params.searchScope || 'nameAndNotes'; // 'nameOnly' or 'nameAndNotes'
     
+    console.log(`[DEBUG] searchTasks called with searchScope: ${searchScope}, query: ${query}`);
+    
     // Pre-parse date filters for efficiency - Task 1-17
     const dueBefore = params.dueBefore ? new Date(params.dueBefore) : null;
     const dueAfter = params.dueAfter ? new Date(params.dueAfter) : null;
@@ -3629,6 +3631,7 @@
         } else if (searchScope === 'nameAndNotes' && fuzzyMatch(taskNote, queryWords)) {
           score += 40;
           matchType = 'note_fuzzy';
+          console.log(`[DEBUG] Task "${taskName}" matched in NOTE with searchScope=${searchScope}`);
         } else if (fuzzyMatch(searchText, queryWords)) {
           score += searchScope === 'nameOnly' ? 80 : 20;
           matchType = searchScope === 'nameOnly' ? 'name_fuzzy' : 'content_fuzzy';
