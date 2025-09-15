@@ -26,6 +26,60 @@ function asJsonText(body: unknown) {
   };
 }
 
+// Helper function to filter response based on detail level
+function filterResponseByDetailLevel(data: any, detailLevel: string): any {
+  if (detailLevel === "full") {
+    return data; // Return everything
+  }
+  
+  // Check if data has a 'result' property (OmniFocus response structure)
+  let actualData = data;
+  if (data && typeof data === 'object' && data.result && Array.isArray(data.result)) {
+    actualData = data.result;
+  }
+  
+  if (detailLevel === "minimal") {
+    // Return only essential fields
+    if (Array.isArray(actualData)) {
+      return actualData.map(item => ({
+        id: item.id,
+        name: item.name,
+        status: item.status,
+        ...(item.flagged !== undefined && { flagged: item.flagged })
+      }));
+    } else if (actualData && typeof actualData === 'object') {
+      return {
+        id: actualData.id,
+        name: actualData.name,
+        status: actualData.status,
+        ...(actualData.flagged !== undefined && { flagged: actualData.flagged })
+      };
+    }
+    return actualData;
+  }
+  
+  // Standard level - return most fields but exclude heavy content
+  if (Array.isArray(actualData)) {
+    return actualData.map(item => {
+      const filtered: any = { ...item };
+      // Remove heavy fields for standard level
+      delete filtered.note;
+      delete filtered.attachments;
+      delete filtered.notes;
+      return filtered;
+    });
+  } else if (actualData && typeof actualData === 'object') {
+    const filtered: any = { ...actualData };
+    // Remove heavy fields for standard level
+    delete filtered.note;
+    delete filtered.attachments;
+    delete filtered.notes;
+    return filtered;
+  }
+  
+  return data;
+}
+
 // 14 category-based tools from the simplified approach
 const tools = [
   {
@@ -57,6 +111,12 @@ const tools = [
           },
           additionalProperties: false,
           description: "Optional filters for list operations"
+        },
+        detailLevel: {
+          type: "string",
+          enum: ["minimal", "standard", "full"],
+          default: "standard",
+          description: "Control response detail level: minimal (id, name, status), standard (id, name, status, dates, flags), full (all properties including notes and attachments)"
         }
       },
       required: ["action"],
@@ -88,6 +148,12 @@ const tools = [
           },
           additionalProperties: false,
           description: "Advanced filtering options"
+        },
+        detailLevel: {
+          type: "string",
+          enum: ["minimal", "standard", "full"],
+          default: "standard",
+          description: "Control response detail level: minimal (id, name, status), standard (id, name, status, dates, flags), full (all properties including notes and attachments)"
         }
       },
       additionalProperties: false
@@ -129,6 +195,12 @@ const tools = [
           type: "object",
           additionalProperties: true,
           description: "Parameters specific to the action"
+        },
+        detailLevel: {
+          type: "string",
+          enum: ["minimal", "standard", "full"],
+          default: "standard",
+          description: "Control response detail level: minimal (id, name, status), standard (id, name, status, dates, flags), full (all properties including notes and attachments)"
         }
       },
       required: ["action"],
@@ -468,10 +540,12 @@ export class OmniFocusSimplifiedMCPServer {
         // Map category-based tools to actual OmniFocus commands
         let command: string;
         let commandArgs: any = args;
+        let detailLevel: string = "standard"; // default detail level
         
         switch (toolName) {
           case "taskOperations":
-            const { action, parameters = {}, filters = {} } = args;
+            const { action, parameters = {}, filters = {}, detailLevel: taskDetailLevel = "standard" } = args;
+            detailLevel = typeof taskDetailLevel === 'string' ? taskDetailLevel : "standard";
             switch (action) {
               case "list": command = "listRemaining"; commandArgs = typeof filters === 'object' && filters !== null ? { ...filters } : {}; break;
               case "get": command = "getTask"; commandArgs = parameters; break;
@@ -484,6 +558,8 @@ export class OmniFocusSimplifiedMCPServer {
             }
             break;
           case "taskQuery":
+            const { detailLevel: queryDetailLevel = "standard" } = args;
+            detailLevel = typeof queryDetailLevel === 'string' ? queryDetailLevel : "standard";
             command = "queryTasks";
             commandArgs = { 
               ...(typeof args.query === 'string' ? { search: args.query } : {}), 
@@ -501,7 +577,8 @@ export class OmniFocusSimplifiedMCPServer {
             }
             break;
           case "projectOperations":
-            const { action: projectAction, parameters: projectParams = {} } = args;
+            const { action: projectAction, parameters: projectParams = {}, detailLevel: projectDetailLevel = "standard" } = args;
+            detailLevel = typeof projectDetailLevel === 'string' ? projectDetailLevel : "standard";
             switch (projectAction) {
               case "list": command = "listProjects"; commandArgs = {}; break;
               case "get": command = "getProjectById"; commandArgs = projectParams; break;
@@ -601,7 +678,22 @@ export class OmniFocusSimplifiedMCPServer {
         }
         
         const result = await callOmniFocus({ command, args: commandArgs });
-        return asJsonText(result);
+        
+        // Ensure result is parsed if it's a string
+        let parsedResult = result;
+        if (typeof result === 'string') {
+          try {
+            parsedResult = JSON.parse(result);
+            console.log("Parsed string result, new type:", typeof parsedResult, "isArray:", Array.isArray(parsedResult));
+          } catch (e) {
+            console.log("Failed to parse result as JSON, using as-is");
+            parsedResult = result;
+          }
+        }
+        
+        
+        const filteredResult = filterResponseByDetailLevel(parsedResult, detailLevel);
+        return asJsonText(filteredResult);
       }
     );
   }
