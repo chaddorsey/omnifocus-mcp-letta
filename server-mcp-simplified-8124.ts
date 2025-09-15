@@ -131,6 +131,7 @@ const tools = [
       properties: {
         query: { type: "string", description: "Search query to match against task names and notes" },
         scope: { type: "string", enum: ["all", "project", "tag", "perspective"], description: "Search scope" },
+        searchScope: { type: "string", enum: ["nameOnly", "nameAndNotes"], description: "Control what to search: nameOnly (task names only) or nameAndNotes (names and note content)" },
         filters: {
           type: "object",
           properties: {
@@ -558,13 +559,25 @@ export class OmniFocusSimplifiedMCPServer {
             }
             break;
           case "taskQuery":
-            const { detailLevel: queryDetailLevel = "standard" } = args;
+            const { detailLevel: queryDetailLevel = "standard", query, searchScope } = args;
             detailLevel = typeof queryDetailLevel === 'string' ? queryDetailLevel : "standard";
-            command = "queryTasks";
-            commandArgs = { 
-              ...(typeof args.query === 'string' ? { search: args.query } : {}), 
-              ...(typeof args.filters === 'object' && args.filters !== null ? args.filters : {}) 
-            };
+            
+            if (query) {
+              command = "searchTasks";
+              commandArgs = { 
+                query,
+                ...(typeof args.scope === 'string' ? { scope: args.scope } : {}),
+                ...(typeof args.filters === 'object' && args.filters !== null ? args.filters : {}) 
+              };
+              if (searchScope) {
+                commandArgs.searchScope = searchScope;
+              }
+            } else {
+              command = "queryTasks";
+              commandArgs = { 
+                ...(typeof args.filters === 'object' && args.filters !== null ? args.filters : {}) 
+              };
+            }
             break;
           case "taskHierarchy":
             const { action: hierarchyAction, parameters: hierarchyParams = {} } = args;

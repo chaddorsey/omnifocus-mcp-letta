@@ -3335,6 +3335,7 @@
     const includeCompleted = params.includeCompleted !== undefined ? params.includeCompleted : false;
     const includeDropped = params.includeDropped !== undefined ? params.includeDropped : false;
     const maxResults = params.maxResults || 100;
+    const searchScope = params.searchScope || 'nameAndNotes'; // 'nameOnly' or 'nameAndNotes'
     
     // Pre-parse date filters for efficiency - Task 1-17
     const dueBefore = params.dueBefore ? new Date(params.dueBefore) : null;
@@ -3360,6 +3361,7 @@
       query: query.toLowerCase().trim(), 
       scope, 
       fuzzy, 
+      searchScope,
       active: params.active,
       includeCompleted,
       includeDropped,
@@ -3614,7 +3616,7 @@
     for (const task of searchTasks) {
       const taskName = task.name || '';
       const taskNote = task.note || '';
-      const searchText = `${taskName} ${taskNote}`;
+      const searchText = searchScope === 'nameOnly' ? taskName : `${taskName} ${taskNote}`;
       
       let score = 0;
       let matchType = '';
@@ -3624,23 +3626,23 @@
         if (fuzzyMatch(taskName, queryWords)) {
           score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
           matchType = 'name_fuzzy';
-        } else if (fuzzyMatch(taskNote, queryWords)) {
+        } else if (searchScope === 'nameAndNotes' && fuzzyMatch(taskNote, queryWords)) {
           score += 40;
           matchType = 'note_fuzzy';
         } else if (fuzzyMatch(searchText, queryWords)) {
-          score += 20;
-          matchType = 'content_fuzzy';
+          score += searchScope === 'nameOnly' ? 80 : 20;
+          matchType = searchScope === 'nameOnly' ? 'name_fuzzy' : 'content_fuzzy';
         }
       } else {
         if (exactMatch(taskName, queryWords)) {
           score += taskName.toLowerCase().includes(normalizedQuery) ? 100 : 80;
           matchType = 'name_exact';
-        } else if (exactMatch(taskNote, queryWords)) {
+        } else if (searchScope === 'nameAndNotes' && exactMatch(taskNote, queryWords)) {
           score += 40;
           matchType = 'note_exact';
         } else if (exactMatch(searchText, queryWords)) {
-          score += 20;
-          matchType = 'content_exact';
+          score += searchScope === 'nameOnly' ? 80 : 20;
+          matchType = searchScope === 'nameOnly' ? 'name_exact' : 'content_exact';
         }
       }
       
@@ -3649,7 +3651,7 @@
         if (taskName.toLowerCase().includes(normalizedQuery)) {
           score += 20;
         }
-        if (taskNote.toLowerCase().includes(normalizedQuery)) {
+        if (searchScope === 'nameAndNotes' && taskNote.toLowerCase().includes(normalizedQuery)) {
           score += 10;
         }
         
